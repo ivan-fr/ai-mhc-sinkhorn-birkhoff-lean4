@@ -1,6 +1,6 @@
 {
-  "schema_version": "1.0.0",
-  "paper": "Exact Birkhoff-Sinkhorn Contraction, Hardware Drift Counterexamples, and Zero-Iteration Projection for DeepSeek mHC",
+  "schema_version": "1.0.1",
+  "paper": "Exact Birkhoff-Sinkhorn Contraction, Hardware Drift Counterexamples, and Zero-Iteration Birkhoff-von Neumann Parametrization for DeepSeek mHC",
   "reference_spec": {
     "source": "arXiv:2512.24880v2",
     "expansion_rate_n": 4,
@@ -568,15 +568,61 @@
         14603038643,
         13685760
       ],
-      "taylor_e7_strict_lb": 1024
-    },
-    "bf16_delta89_underflow": {
-      "e_rational_lb": [
-        163,
-        60
+      "taylor_e7_strict_lb": 1024,
+      "e_rational_ub": [
+        2719,
+        1000
       ],
-      "delta": 89,
-      "power_of_2_lb_exp": 128
+      "delta_survives": 6
+    },
+    "bf16_sequential_row_contraction": {
+      "in_hex": [
+        "0x3f81",
+        "0x3f93",
+        "0x3f93",
+        "0x3f93"
+      ],
+      "partial_sums_hex": [
+        "0x400a",
+        "0x4054",
+        "0x408f"
+      ],
+      "sum_exact": [
+        143,
+        32
+      ],
+      "out_hex": [
+        "0x3e67",
+        "0x3e84",
+        "0x3e84",
+        "0x3e84"
+      ],
+      "normalized_row_sum_exact": [
+        1023,
+        1024
+      ],
+      "composite_60layer_ub": [
+        9431,
+        10000
+      ]
+    },
+    "bf16_exact_underflow_thresholds": {
+      "e_rational_lb": [
+        1359,
+        500
+      ],
+      "e_rational_ub": [
+        2719,
+        1000
+      ],
+      "ftz_min_normal_hex": "0x0080",
+      "ftz_exp2": 126,
+      "ftz_delta_underflow": 88,
+      "ftz_delta_survives": 87,
+      "ieee_min_subnormal_hex": "0x0001",
+      "ieee_flush_exp2": 134,
+      "ieee_delta_underflow": 93,
+      "ieee_delta_survives": 92
     },
     "permanent_underflow_trap": {
       "trap_t1_row3_exact": [

@@ -242,9 +242,36 @@ function main()
         ts += term
     end
     @assert ts == parse_rat(fp8["taylor_e7_exact"]) && ts > fp8["taylor_e7_strict_lb"]
+    e7_lo = Rational{BigInt}(685, 252)
+    e7_hi = Rational{BigInt}(31967, 11760)
+    @assert parse_rat(fp8["e_rational_ub"]) >= e7_hi
+    @assert parse_rat(fp8["e_rational_ub"])^Int(fp8["delta_survives"]) < fp8["taylor_e7_strict_lb"]
 
-    bf89 = hw["bf16_delta89_underflow"]
-    @assert parse_rat(bf89["e_rational_lb"])^Int(bf89["delta"]) > (BigInt(1) << Int(bf89["power_of_2_lb_exp"]))
+    bseq = hw["bf16_sequential_row_contraction"]
+    si = [decode_bf16_pos(h) for h in bseq["in_hex"]]
+    ps = bseq["partial_sums_hex"]
+    verify_bf16_rne(si[1] + si[2], ps[1])
+    verify_bf16_rne(decode_bf16_pos(ps[1]) + si[3], ps[2])
+    verify_bf16_rne(decode_bf16_pos(ps[2]) + si[4], ps[3])
+    s_seq = decode_bf16_pos(ps[3])
+    @assert s_seq == parse_rat(bseq["sum_exact"])
+    so = [decode_bf16_pos(h) for h in bseq["out_hex"]]
+    for (xv, oh) in zip(si, bseq["out_hex"])
+        verify_bf16_rne(xv // s_seq, oh)
+    end
+    @assert sum(so) == parse_rat(bseq["normalized_row_sum_exact"])
+    @assert sum(so)^60 < parse_rat(bseq["composite_60layer_ub"])
+
+    bfu = hw["bf16_exact_underflow_thresholds"]
+    elb = parse_rat(bfu["e_rational_lb"])
+    eub = parse_rat(bfu["e_rational_ub"])
+    @assert elb <= e7_lo && eub >= e7_hi
+    @assert decode_bf16_pos(bfu["ftz_min_normal_hex"]) == Rational{BigInt}(1, BigInt(1) << Int(bfu["ftz_exp2"]))
+    @assert decode_bf16_pos(bfu["ieee_min_subnormal_hex"]) == Rational{BigInt}(1, BigInt(1) << (Int(bfu["ieee_flush_exp2"]) - 1))
+    @assert elb^Int(bfu["ftz_delta_underflow"]) > (BigInt(1) << Int(bfu["ftz_exp2"]))
+    @assert eub^Int(bfu["ftz_delta_survives"]) < (BigInt(1) << Int(bfu["ftz_exp2"]))
+    @assert elb^Int(bfu["ieee_delta_underflow"]) > (BigInt(1) << Int(bfu["ieee_flush_exp2"]))
+    @assert eub^Int(bfu["ieee_delta_survives"]) < (BigInt(1) << Int(bfu["ieee_flush_exp2"]))
 
     # 5. BvN-24 S_4 permutations
     perms = data["bvn24_s4_permutations"]

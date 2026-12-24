@@ -1,4 +1,4 @@
-name: Verify mHC Lean 4 Proofs, Zero-Float Certificates & CPU Benchmarks (v1.0.0)
+name: Verify mHC Lean 4 Proofs, Zero-Float Certificates & CPU Benchmarks (v1.0.1)
 
 on:
   push:
@@ -121,7 +121,7 @@ jobs:
           PY
 
   zero-float-verifiers-and-tamper:
-    name: Zero-Float Python / ISO C99 / Julia Verifiers & 14-Case Tamper Suite
+    name: Zero-Float Python / ISO C99 / Julia Verifiers & 16-Case Tamper Suite
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -150,7 +150,7 @@ jobs:
       - name: Pure Julia Rational{BigInt} verifier
         run: julia verifiers/julia/verify_mhc_certs.jl
 
-      - name: 14-case negative tamper suite (Python + ISO C99)
+      - name: 16-case negative tamper suite (Python + ISO C99)
         run: python3 verifiers/python/test_negative_tamper.py
 
   cpu-benchmark-reproducibility:

@@ -281,15 +281,51 @@ def verify_certificates(cert_path: pathlib.Path) -> None:
         t_sum += term
     if t_sum != parse_frac(fp8["taylor_e7_exact"]) or not (t_sum > fp8["taylor_e7_strict_lb"]):
         raise AssertionError("FP8 Taylor e^7 verification failed")
+    e7_lo = sum(Fraction(1, fact) for fact in [1, 1, 2, 6, 24, 120, 720, 5040])
+    e7_hi = e7_lo + Fraction(1, 7 * 5040)
+    fp8_e_ub = parse_frac(fp8["e_rational_ub"])
+    if fp8_e_ub < e7_hi or not (fp8_e_ub ** fp8["delta_survives"] < fp8["taylor_e7_strict_lb"]):
+        raise AssertionError("FP8 delta=6 minimality verification failed")
 
-    bf89 = hw["bf16_delta89_underflow"]
-    e_lb = parse_frac(bf89["e_rational_lb"])
-    # Verify e_lb <= sum_{k=0}^5 1/k! = 163/60
-    e5 = sum(Fraction(1, fact) for fact in [1, 1, 2, 6, 24, 120])
-    if e_lb > e5:
-        raise AssertionError(f"e_rational_lb {e_lb} exceeds certified Taylor partial sum {e5}")
-    if not (e_lb ** bf89["delta"] > (1 << bf89["power_of_2_lb_exp"])):
-        raise AssertionError("BF16 delta=89 underflow power bound failed")
+    # 4b. Contrast Model B: sequential left-to-right BF16 accumulation (1023/1024 -> < 0.9431)
+    bseq = hw["bf16_sequential_row_contraction"]
+    seq_in = [decode_bf16_pos(h) for h in bseq["in_hex"]]
+    ps = bseq["partial_sums_hex"]
+    if len(seq_in) != 4 or len(ps) != 3:
+        raise AssertionError("BF16 sequential schema mismatch")
+    verify_bf16_pos_rne(seq_in[0] + seq_in[1], ps[0])
+    verify_bf16_pos_rne(decode_bf16_pos(ps[0]) + seq_in[2], ps[1])
+    verify_bf16_pos_rne(decode_bf16_pos(ps[1]) + seq_in[3], ps[2])
+    seq_sum_val = decode_bf16_pos(ps[2])
+    if seq_sum_val != parse_frac(bseq["sum_exact"]):
+        raise AssertionError("BF16 sequential sum decode mismatch")
+    seq_out = [decode_bf16_pos(h) for h in bseq["out_hex"]]
+    for xv, oh in zip(seq_in, bseq["out_hex"]):
+        verify_bf16_pos_rne(qdiv(xv, seq_sum_val), oh)
+    seq_norm_sum = sum(seq_out)
+    if seq_norm_sum != parse_frac(bseq["normalized_row_sum_exact"]):
+        raise AssertionError("BF16 sequential normalized row sum mismatch")
+    if not (seq_norm_sum ** 60 < parse_frac(bseq["composite_60layer_ub"])):
+        raise AssertionError("BF16 sequential 60-layer contraction bound failed")
+
+    # 4c. Exact minimal BF16 underflow thresholds (FTZ Delta=88, IEEE gradual Delta=93)
+    bfu = hw["bf16_exact_underflow_thresholds"]
+    e_lb = parse_frac(bfu["e_rational_lb"])
+    e_ub = parse_frac(bfu["e_rational_ub"])
+    if e_lb > e7_lo or e_ub < e7_hi:
+        raise AssertionError(f"Invalid rational e bracket: [{e_lb}, {e_ub}] vs [{e7_lo}, {e7_hi}]")
+    if decode_bf16_pos(bfu["ftz_min_normal_hex"]) != Fraction(1, 1 << bfu["ftz_exp2"]):
+        raise AssertionError("BF16 FTZ min normal mismatch")
+    if decode_bf16_pos(bfu["ieee_min_subnormal_hex"]) != Fraction(1, 1 << (bfu["ieee_flush_exp2"] - 1)):
+        raise AssertionError("BF16 IEEE min subnormal mismatch")
+    if not (e_lb ** bfu["ftz_delta_underflow"] > (1 << bfu["ftz_exp2"])):
+        raise AssertionError("BF16 FTZ delta=88 underflow sufficiency failed")
+    if not (e_ub ** bfu["ftz_delta_survives"] < (1 << bfu["ftz_exp2"])):
+        raise AssertionError("BF16 FTZ delta=87 minimality failed")
+    if not (e_lb ** bfu["ieee_delta_underflow"] > (1 << bfu["ieee_flush_exp2"])):
+        raise AssertionError("BF16 IEEE delta=93 underflow sufficiency failed")
+    if not (e_ub ** bfu["ieee_delta_survives"] < (1 << bfu["ieee_flush_exp2"])):
+        raise AssertionError("BF16 IEEE delta=92 minimality failed")
 
     trap = hw["permanent_underflow_trap"]
     T = [[Fraction(1) if (j == 0 or i == 3) else Fraction(0) for j in range(4)] for i in range(4)]

@@ -288,6 +288,31 @@ theorem birkhoff_pow_closed {n : Nat} {M : Mat K n}
   | zero => exact matId_doubly_stochastic n
   | succ k ih => exact birkhoff_mul_closed ih hM
 
+/-- Ordered product `M₁ M₂ ⋯ M_L` of an arbitrary heterogeneous list of `n × n` matrices. -/
+def matProd {n : Nat} : List (Mat K n) → Mat K n
+  | [] => matId n
+  | M :: Ms => matMul M (matProd Ms)
+
+/-- **Heterogeneous Closure of Row-Stochastic Layer Products** (arbitrary distinct layers). -/
+theorem rowStochastic_prod_closed {n : Nat} {Ms : List (Mat K n)}
+    (hMs : ∀ M ∈ Ms, RowStochastic M) : RowStochastic (matProd Ms) := by
+  induction Ms with
+  | nil => exact (matId_doubly_stochastic n).1
+  | cons M rest ih =>
+    exact rowStochastic_mul_closed
+      (hMs M (List.Mem.head rest))
+      (ih (fun N hN => hMs N (List.Mem.tail M hN)))
+
+/-- **Heterogeneous Closure of Birkhoff Polytope Layer Products** (arbitrary distinct layers). -/
+theorem birkhoff_prod_closed {n : Nat} {Ms : List (Mat K n)}
+    (hMs : ∀ M ∈ Ms, DoublyStochastic M) : DoublyStochastic (matProd Ms) := by
+  induction Ms with
+  | nil => exact matId_doubly_stochastic n
+  | cons M rest ih =>
+    exact birkhoff_mul_closed
+      (hMs M (List.Mem.head rest))
+      (ih (fun N hN => hMs N (List.Mem.tail M hN)))
+
 theorem rowStochastic_entry_le_one {n : Nat} {M : Mat K n}
     (hM : RowStochastic M) (i j : Fin n) : M i j ≤ 1 := by
   have h1 := sumN_elem_le_of_nonneg (fun k => hM.1 i k) j
@@ -304,12 +329,18 @@ theorem rowStochastic_colSum_le_n {n : Nat} {M : Mat K n}
   rw [sumN_const, mul_one] at h1
   exact h1
 
-/-- **Universal `n`-Ceiling Across Arbitrary Depth `L`:**
-    Any `L`-layer composite of row-stochastic matrices (such as finite-`t` DeepSeek mHC
-    Sinkhorn-Knopp Eq. (9)) has forward Amax gain `= 1` and backward Amax gain `≤ n`. -/
+/-- **Universal `n`-Ceiling Across Arbitrary Depth `L` (Identical Layers):**
+    Any `L`-layer power of a row-stochastic matrix has backward Amax gain `≤ n`. -/
 theorem rowStochastic_pow_n_ceiling {n : Nat} {M : Mat K n}
     (hM : RowStochastic M) (L : Nat) (j : Fin n) : colSum (matPow M L) j ≤ ofNat K n :=
   rowStochastic_colSum_le_n (rowStochastic_pow_closed hM L) j
+
+/-- **Universal `n`-Ceiling Across Arbitrary Heterogeneous Layers `M₁ ⋯ M_L`:**
+    Any composite of distinct row-stochastic layer matrices (the actual mHC setting)
+    has forward Amax gain `= 1` and backward Amax gain `≤ n`. -/
+theorem rowStochastic_prod_n_ceiling {n : Nat} {Ms : List (Mat K n)}
+    (hMs : ∀ M ∈ Ms, RowStochastic M) (j : Fin n) : colSum (matProd Ms) j ≤ ofNat K n :=
+  rowStochastic_colSum_le_n (rowStochastic_prod_closed hMs) j
 
 /-- Sum of all column sums equals `n` for any row-stochastic matrix. -/
 theorem rowStochastic_sum_colSums {n : Nat} {M : Mat K n}
@@ -603,11 +634,52 @@ theorem bvn24_l2_nonexpansive {w : Fin 24 → K}
     l2Sq (matVec (bvn24Mat w) x) ≤ l2Sq x :=
   birkhoff_l2_nonexpansive (bvn24_doubly_stochastic hw hsum) x
 
-/-- **Exact Arbitrary-Depth Composite Unit Gain for `BvN-24` (`L` layers).** -/
+/-- **Exact Arbitrary-Depth Composite Unit Gain for `BvN-24` (`L` identical layers).** -/
 theorem bvn24_pow_doubly_stochastic {w : Fin 24 → K}
     (hw : ∀ k, 0 ≤ w k) (hsum : sumN 24 w = 1) (L : Nat) :
     DoublyStochastic (matPow (bvn24Mat w) L) :=
   birkhoff_pow_closed (bvn24_doubly_stochastic hw hsum) L
+
+/-- **Heterogeneous `ℓ₂` Ceiling for Arbitrary Distinct Row-Stochastic Layers:**
+    `‖(M₁ ⋯ M_L) x‖₂² ≤ n · ‖x‖₂²`. -/
+theorem rowStochastic_prod_l2_n_ceiling {n : Nat} {Ms : List (Mat K n)}
+    (hMs : ∀ M ∈ Ms, RowStochastic M) (x : Fin n → K) :
+    l2Sq (matVec (matProd Ms) x) ≤ ofNat K n * l2Sq x := by
+  have hP := rowStochastic_prod_closed hMs
+  have h1 := schur_test_l2_bound hP.1 (le_of_lt OrderedField.zero_lt_one)
+    (fun i => by rw [hP.2 i]; exact OrderedField.le_refl 1)
+    (fun j => rowStochastic_colSum_le_n hP j) x
+  rw [OrderedField.one_mul] at h1
+  exact h1
+
+/-- **Heterogeneous `ℓ₂` Non-Expansiveness for Arbitrary Distinct Birkhoff Layers:**
+    `‖(M₁ ⋯ M_L) x‖₂² ≤ ‖x‖₂²`. -/
+theorem birkhoff_prod_l2_nonexpansive {n : Nat} {Ms : List (Mat K n)}
+    (hMs : ∀ M ∈ Ms, DoublyStochastic M) (x : Fin n → K) :
+    l2Sq (matVec (matProd Ms) x) ≤ l2Sq x :=
+  birkhoff_l2_nonexpansive (birkhoff_prod_closed hMs) x
+
+/-- **Heterogeneous Arbitrary-Depth `BvN-24` Birkhoff Preservation (`w₁, …, w_L ∈ Δ₂₃`).** -/
+theorem bvn24_prod_doubly_stochastic {ws : List (Fin 24 → K)}
+    (hws : ∀ w ∈ ws, (∀ k, 0 ≤ w k) ∧ sumN 24 w = 1) :
+    DoublyStochastic (matProd (ws.map bvn24Mat)) := by
+  apply birkhoff_prod_closed
+  intro M hM
+  induction ws with
+  | nil => cases hM
+  | cons w rest ih =>
+    cases hM with
+    | head _ =>
+      have hw := hws w (List.Mem.head rest)
+      exact bvn24_doubly_stochastic hw.1 hw.2
+    | tail _ htail =>
+      exact ih (fun u hu => hws u (List.Mem.tail w hu)) htail
+
+/-- **Heterogeneous Arbitrary-Depth `BvN-24` `ℓ₂` Non-Expansiveness.** -/
+theorem bvn24_prod_l2_nonexpansive {ws : List (Fin 24 → K)}
+    (hws : ∀ w ∈ ws, (∀ k, 0 ≤ w k) ∧ sumN 24 w = 1) (x : Fin 4 → K) :
+    l2Sq (matVec (matProd (ws.map bvn24Mat)) x) ≤ l2Sq x :=
+  birkhoff_l2_nonexpansive (bvn24_prod_doubly_stochastic hws) x
 
 end Matrices
 

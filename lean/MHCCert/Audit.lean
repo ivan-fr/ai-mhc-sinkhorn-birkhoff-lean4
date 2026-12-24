@@ -1,7 +1,7 @@
 import MHCCert
 
 /-!
-# Axiom Audit — 100% Coverage of All 254 Public Theorems Across 6 Modules
+# Axiom Audit — 100% Coverage of All 271 Public Theorems Across 6 Modules
 
 Verifies that every public theorem in `MHCCert` depends ONLY on Lean 4's standard
 axioms (`propext`, `Quot.sound`, `Classical.choice` where applicable), with zero
@@ -127,7 +127,7 @@ axioms (`propext`, `Quot.sound`, `Classical.choice` where applicable), with zero
 #print axioms MHCCert.div_eq_div_iff_pos
 #print axioms MHCCert.qmk_toField
 
--- BirkhoffNorms (44 public theorems)
+-- BirkhoffNorms (51 public theorems)
 #print axioms MHCCert.sumN_congr
 #print axioms MHCCert.sumN_zero
 #print axioms MHCCert.sumN_add
@@ -151,9 +151,12 @@ axioms (`propext`, `Quot.sound`, `Classical.choice` where applicable), with zero
 #print axioms MHCCert.birkhoff_mul_closed
 #print axioms MHCCert.rowStochastic_pow_closed
 #print axioms MHCCert.birkhoff_pow_closed
+#print axioms MHCCert.rowStochastic_prod_closed
+#print axioms MHCCert.birkhoff_prod_closed
 #print axioms MHCCert.rowStochastic_entry_le_one
 #print axioms MHCCert.rowStochastic_colSum_le_n
 #print axioms MHCCert.rowStochastic_pow_n_ceiling
+#print axioms MHCCert.rowStochastic_prod_n_ceiling
 #print axioms MHCCert.rowStochastic_sum_colSums
 #print axioms MHCCert.rowStochastic_colSum_le_of_ratio
 #print axioms MHCCert.two_mul_le_sq_add_sq
@@ -172,6 +175,10 @@ axioms (`propext`, `Quot.sound`, `Classical.choice` where applicable), with zero
 #print axioms MHCCert.bvn24_doubly_stochastic
 #print axioms MHCCert.bvn24_l2_nonexpansive
 #print axioms MHCCert.bvn24_pow_doubly_stochastic
+#print axioms MHCCert.rowStochastic_prod_l2_n_ceiling
+#print axioms MHCCert.birkhoff_prod_l2_nonexpansive
+#print axioms MHCCert.bvn24_prod_doubly_stochastic
+#print axioms MHCCert.bvn24_prod_l2_nonexpansive
 
 -- SinkhornExact (62 public theorems)
 #print axioms MHCCert.powK_nonneg
@@ -255,7 +262,7 @@ axioms (`propext`, `Quot.sound`, `Classical.choice` where applicable), with zero
 #print axioms MHCCert.cramer3_solves_exact
 #print axioms MHCCert.cramer3_newton_strict_descent
 
--- HardwarePrecision (17 public theorems)
+-- HardwarePrecision (27 public theorems)
 #print axioms MHCCert.bf16_0x3f81_val
 #print axioms MHCCert.bf16_0x3f93_val
 #print axioms MHCCert.bf16_0x408e_val
@@ -265,9 +272,19 @@ axioms (`propext`, `Quot.sound`, `Classical.choice` where applicable), with zero
 #print axioms MHCCert.bf16_witness_quotients_rne
 #print axioms MHCCert.bf16_benign_row_norm_sum_eq
 #print axioms MHCCert.bf16_benign_60layer_amplification
+#print axioms MHCCert.bf16_seq_sum_rne
+#print axioms MHCCert.bf16_seq_quotients_rne
+#print axioms MHCCert.bf16_seq_row_norm_sum_eq
+#print axioms MHCCert.bf16_seq_60layer_contraction
 #print axioms MHCCert.fp8_e4m3fn_min_pos_eq
+#print axioms MHCCert.bf16_min_normal_eq
+#print axioms MHCCert.bf16_min_subnormal_eq
 #print axioms MHCCert.fp8_e4m3fn_delta7_underflow
-#print axioms MHCCert.bf16_delta89_underflow
+#print axioms MHCCert.fp8_e4m3fn_delta6_survives
+#print axioms MHCCert.bf16_delta88_ftz_underflow
+#print axioms MHCCert.bf16_delta87_ftz_survives
+#print axioms MHCCert.bf16_delta93_ieee_underflow
+#print axioms MHCCert.bf16_delta92_ieee_survives
 #print axioms MHCCert.trappedForm4_colSum_zero
 #print axioms MHCCert.trappedForm4_colSum_pos
 #print axioms MHCCert.sinkhornStep_trappedForm4

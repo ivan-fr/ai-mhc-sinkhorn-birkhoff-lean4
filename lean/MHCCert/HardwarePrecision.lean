@@ -5,25 +5,29 @@ import MHCCert.SinkhornExact
 
 100% pure-kernel Lean 4.37.0 (zero Mathlib, zero `sorry`, zero `native_decide`).
 Proves unconditionally over ANY `OrderedField K`:
-1. Exact IEEE-754 `bfloat16` decoder `bf16PosValQ` and `FP8 E4M3FN` decoder `fp8E4M3FNPosValQ`.
-2. **Benign `bfloat16` Row-Normalization Drift Theorem (`bf16_benign_row_norm_sum_eq`,
-   `bf16_benign_60layer_amplification`):**
-   On the completely well-conditioned positive `bfloat16` row `[0x3f81, 0x3f93, 0x3f93, 0x3f93]`
-   (`= [129/128, 147/128, 147/128, 147/128]`, condition ratio `147/129 ≈ 1.14`), exact IEEE-754
-   `bfloat16` RNE summation yields `0x408e = 71/16`, exact `bfloat16` RNE division yields
-   `[0x3e69, 0x3e85, 0x3e85, 0x3e85] = [233/1024, 133/512, 133/512, 133/512]`, whose exact sum is
-   `1031 / 1024 > 1` (`+7/1024` per layer), producing `(1031 / 1024)^60 > 15049/10000 > 3/2`
-   over 60 layers — breaking forward non-expansiveness even on symmetric circulant matrices.
-3. **Exact `FP8 E4M3FN` (`Δ = 7`) & `bfloat16` (`Δ = 89`) Underflow Thresholds:**
-   - Smallest positive `FP8 E4M3FN` value is `1/512` (subnormal `0x01`), so any positive number
-     `< 1/1024` rounds strictly to `0`. Exact rational Taylor partial sum `∑_{k=0}^{12} 7^k / k! > 1024`
-     certifies `e^{-7} < 1/1024`, forcing `exp(-7)` to flush to exact `0` in `FP8 E4M3FN`.
-   - Using `163/60 = ∑_{k=0}^{5} 1/k! < e`, `(163/60)^89 > 2^128` certifies `e^{-89} < 2^{-128}`,
-     flushing `exp(-89)` below `bfloat16` normal range (`2^{-126}`).
+1. Exact IEEE-754 `bfloat16` decoder `bf16PosValQ` (normals `≥ 2^{-126}` and subnormals down to `2^{-133}`)
+   and `FP8 E4M3FN` decoder `fp8E4M3FNPosValQ` (subnormals down to `2^{-9}`).
+2. **Benign `bfloat16` Row-Normalization Drift vs. Sequential Accumulation Contrast:**
+   On the benign positive `bfloat16` row `[0x3f81, 0x3f93, 0x3f93, 0x3f93]` (`[129/128, 147/128, ...]`,
+   condition ratio `147/129 ≈ 1.14`), for a single `T_r` normalization step:
+   - *Model A (exact/FP32 row sum rounded once to BF16 RNE → BF16 division):* sum rounds tie-to-even to
+     `0x408e = 71/16`, quotients round to `[0x3e69, 0x3e85, 0x3e85, 0x3e85]` with exact row sum
+     `1031 / 1024 > 1`, yielding `(1031/1024)^60 > 15049/10000` over 60 identical layers.
+   - *Model B (sequential left-to-right BF16 accumulation → BF16 division):* partial sums round to
+     `0x400a -> 0x4054 -> 0x408f = 143/32`, quotients round to `[0x3e67, 0x3e84, 0x3e84, 0x3e84]` with
+     exact row sum `1023 / 1024 < 1`, yielding `(1023/1024)^60 < 9431/10000` (contraction drift).
+3. **Exact Minimal Integer Underflow Thresholds (`FP8 E4M3FN`, `BF16 FTZ`, `BF16 IEEE Subnormals`):**
+   Using the certified Taylor bracket `1359/500 < ∑_{k=0}^7 1/k! < e < ∑_{k=0}^7 1/k! + 1/(7·7!) < 2719/1000`:
+   - `FP8 E4M3FN` (min positive `0x01 = 2^{-9}`, RNE zero-flush `< 2^{-10}`): exact minimal integer `Δ = 7`
+     (`fp8_e4m3fn_delta7_underflow` & `fp8_e4m3fn_delta6_survives`).
+   - `bfloat16` under flush-to-zero (normal min `0x0080 = 2^{-126}`): exact minimal integer `Δ = 88`
+     (`bf16_delta88_ftz_underflow` & `bf16_delta87_ftz_survives`).
+   - `bfloat16` with IEEE gradual underflow (subnormal min `0x0001 = 2^{-133}`, RNE flush `< 2^{-134}`):
+     exact minimal integer `Δ = 93` (`bf16_delta93_ieee_underflow` & `bf16_delta92_ieee_survives`).
 4. **Permanent Non-Birkhoff Fixed-Point Trap (`underflow_sinkhorn_permanent_trap`):**
-   Once off-support entries flush to `0`, the resulting `4 × 4` matrix `trapMat4`
-   (`rows 0..2 = [1, 0, 0, 0]`, `row 3 = [1, 1, 1, 1]`) satisfies `3 < colSum (sinkhornIter trapMat4 t) 0`
-   for EVERY `t ≥ 0` (and in particular EVERY `t ≥ 1`), permanently destroying Birkhoff convergence.
+   When the exponentiated kernel `M^{(0)} = exp(H̃ - max H̃)` is stored in low precision and its 9
+   off-support entries flush to exact `0`, `trapMat4` satisfies `3 < colSum (sinkhornIter trapMat4 t) 0`
+   for EVERY `t ≥ 0`, permanently destroying Birkhoff convergence.
 -/
 
 namespace MHCCert
@@ -177,11 +181,109 @@ theorem bf16_benign_60layer_amplification :
   have hnat : 15049 * Nat.pow 1024 60 < 10000 * Nat.pow 1031 60 := by decide
   exact ofNat_lt_of_lt hnat
 
-/-! ## Section 3: Exact `FP8 E4M3FN` (`Δ = 7`) & `bfloat16` (`Δ = 89`) Underflow Thresholds -/
+/-- **Contrast Model B (Sequential Left-to-Right BF16 Accumulation):**
+    Accumulating `[0x3f81, 0x3f93, 0x3f93, 0x3f93]` step-by-step in BF16 RNE yields
+    `0x400a -> 0x4054 -> 0x408f` (`143/32 = 4.46875`). -/
+theorem bf16_seq_sum_rne :
+    IsBF16PosRNE ((bf16PosValQ 0x3f81).toField K + (bf16PosValQ 0x3f93).toField K) 0x400a ∧
+    IsBF16PosRNE ((bf16PosValQ 0x400a).toField K + (bf16PosValQ 0x3f93).toField K) 0x4054 ∧
+    IsBF16PosRNE ((bf16PosValQ 0x4054).toField K + (bf16PosValQ 0x3f93).toField K) 0x408f := by
+  let qTwo : QRat := QRat.mkNorm (2 : Nat) 1 (by omega)
+  have hq2 : qTwo.toField K = (1 + 1 : K) := by
+    dsimp only [qTwo]; rw [qmk_toField, ofNat_one, div_one]
+    change (0 : K) + 1 + 1 = 1 + 1; rw [OrderedField.zero_add]
+  refine ⟨?_, ?_, ?_⟩
+  · dsimp only [IsBF16PosRNE]
+    have hev : (0x400a % 2 == 0) = true := by decide
+    simp only [hev, ↓reduceIte]
+    have hlo : QRat.leB (bf16PosValQ 0x4009 + bf16PosValQ 0x400a) (qTwo * (bf16PosValQ 0x3f81 + bf16PosValQ 0x3f93)) = true := by decide
+    have hhi : QRat.leB (qTwo * (bf16PosValQ 0x3f81 + bf16PosValQ 0x3f93)) (bf16PosValQ 0x400a + bf16PosValQ 0x400b) = true := by decide
+    have hloK := QRat.leB_sound (K := K) hlo; have hhiK := QRat.leB_sound (K := K) hhi
+    simp only [QRat.toField_add, QRat.toField_mul, hq2] at hloK hhiK; exact ⟨hloK, hhiK⟩
+  · dsimp only [IsBF16PosRNE]
+    have hev : (0x4054 % 2 == 0) = true := by decide
+    simp only [hev, ↓reduceIte]
+    have hlo : QRat.leB (bf16PosValQ 0x4053 + bf16PosValQ 0x4054) (qTwo * (bf16PosValQ 0x400a + bf16PosValQ 0x3f93)) = true := by decide
+    have hhi : QRat.leB (qTwo * (bf16PosValQ 0x400a + bf16PosValQ 0x3f93)) (bf16PosValQ 0x4054 + bf16PosValQ 0x4055) = true := by decide
+    have hloK := QRat.leB_sound (K := K) hlo; have hhiK := QRat.leB_sound (K := K) hhi
+    simp only [QRat.toField_add, QRat.toField_mul, hq2] at hloK hhiK; exact ⟨hloK, hhiK⟩
+  · dsimp only [IsBF16PosRNE]
+    have hod : (0x408f % 2 == 0) = false := by decide
+    simp only [hod, Bool.false_eq_true, ↓reduceIte]
+    have hlo : QRat.ltB (bf16PosValQ 0x408e + bf16PosValQ 0x408f) (qTwo * (bf16PosValQ 0x4054 + bf16PosValQ 0x3f93)) = true := by decide
+    have hhi : QRat.ltB (qTwo * (bf16PosValQ 0x4054 + bf16PosValQ 0x3f93)) (bf16PosValQ 0x408f + bf16PosValQ 0x4090) = true := by decide
+    have hloK := QRat.ltB_sound (K := K) hlo; have hhiK := QRat.ltB_sound (K := K) hhi
+    simp only [QRat.toField_add, QRat.toField_mul, hq2] at hloK hhiK; exact ⟨hloK, hhiK⟩
+
+/-- Under sequential BF16 accumulation (`sum = 0x408f`), quotients round to `0x3e67` and `0x3e84`. -/
+theorem bf16_seq_quotients_rne :
+    IsBF16PosRNE ((bf16PosValQ 0x3f81).toField K / (bf16PosValQ 0x408f).toField K) 0x3e67 ∧
+    IsBF16PosRNE ((bf16PosValQ 0x3f93).toField K / (bf16PosValQ 0x408f).toField K) 0x3e84 := by
+  let qA := bf16PosValQ 0x3f81
+  let qB := bf16PosValQ 0x3f93
+  let qS := bf16PosValQ 0x408f
+  let qTwo : QRat := QRat.mkNorm (2 : Nat) 1 (by omega)
+  have hS_ne : qS.num ≠ 0 := by decide
+  have hq2 : qTwo.toField K = (1 + 1 : K) := by
+    dsimp only [qTwo]; rw [qmk_toField, ofNat_one, div_one]
+    change (0 : K) + 1 + 1 = 1 + 1; rw [OrderedField.zero_add]
+  constructor
+  · dsimp only [IsBF16PosRNE]
+    have hodd : (0x3e67 % 2 == 0) = false := by decide
+    simp only [hodd, Bool.false_eq_true, ↓reduceIte]
+    have hlo : QRat.ltB (bf16PosValQ 0x3e66 + bf16PosValQ 0x3e67) (qTwo * QRat.div qA qS) = true := by decide
+    have hhi : QRat.ltB (qTwo * QRat.div qA qS) (bf16PosValQ 0x3e67 + bf16PosValQ 0x3e68) = true := by decide
+    have hloK := QRat.ltB_sound (K := K) hlo; have hhiK := QRat.ltB_sound (K := K) hhi
+    simp only [QRat.toField_add, QRat.toField_mul, QRat.toField_div _ _ hS_ne, hq2] at hloK hhiK
+    exact ⟨hloK, hhiK⟩
+  · dsimp only [IsBF16PosRNE]
+    have hev : (0x3e84 % 2 == 0) = true := by decide
+    simp only [hev, ↓reduceIte]
+    have hlo : QRat.leB (bf16PosValQ 0x3e83 + bf16PosValQ 0x3e84) (qTwo * QRat.div qB qS) = true := by decide
+    have hhi : QRat.leB (qTwo * QRat.div qB qS) (bf16PosValQ 0x3e84 + bf16PosValQ 0x3e85) = true := by decide
+    have hloK := QRat.leB_sound (K := K) hlo; have hhiK := QRat.leB_sound (K := K) hhi
+    simp only [QRat.toField_add, QRat.toField_mul, QRat.toField_div _ _ hS_ne, hq2] at hloK hhiK
+    exact ⟨hloK, hhiK⟩
+
+/-- Under sequential BF16 accumulation, the normalized row sum equals `1023/1024 < 1`
+    and contracts below `9431/10000` (`0.9431×`) over 60 identical layers. -/
+theorem bf16_seq_row_norm_sum_eq :
+    (bf16PosValQ 0x3e67).toField K + (bf16PosValQ 0x3e84).toField K +
+      (bf16PosValQ 0x3e84).toField K + (bf16PosValQ 0x3e84).toField K =
+      ofNat K 1023 / ofNat K 1024 := by
+  let qSum : QRat := bf16PosValQ 0x3e67 + bf16PosValQ 0x3e84 + bf16PosValQ 0x3e84 + bf16PosValQ 0x3e84
+  have h : QRat.eqB qSum (QRat.mkNorm (1023 : Nat) 1024 (by omega)) = true := by decide
+  have heq := QRat.eqB_sound (K := K) h
+  simp only [qSum, QRat.toField_add, qmk_toField] at heq
+  exact heq
+
+theorem bf16_seq_60layer_contraction :
+    powK (ofNat K 1023 / ofNat K 1024) 60 < ofNat K 9431 / ofNat K 10000 := by
+  rw [powK_div (ofNat_ne_zero (by omega)), powK_ofNat, powK_ofNat]
+  have h10000 : (0 : K) < ofNat K 10000 := ofNat_pos (by omega)
+  have hden : (0 : K) < ofNat K (Nat.pow 1024 60) := ofNat_pos (Nat.pow_pos (by omega))
+  apply (div_lt_iff_pos hden).mpr
+  rw [OrderedField.mul_comm, mul_div_assoc _ _ (ne_of_gt h10000)]
+  apply (lt_div_iff_pos h10000).mpr
+  rw [← ofNat_mul, ← ofNat_mul]
+  have hnat : Nat.pow 1023 60 * 10000 < Nat.pow 1024 60 * 9431 := by decide
+  exact ofNat_lt_of_lt hnat
+
+/-! ## Section 3: Exact Minimal Underflow Thresholds (`FP8 E4M3FN` `Δ=7`, `BF16 FTZ` `Δ=88`, `BF16 IEEE` `Δ=93`) -/
 
 theorem fp8_e4m3fn_min_pos_eq :
     (fp8E4M3FNPosValQ 0x01).toField K = 1 / ofNat K 512 := by
   have h : QRat.eqB (fp8E4M3FNPosValQ 0x01) (QRat.mkNorm (1 : Nat) 512 (by omega)) = true := by decide
+  rw [QRat.eqB_sound (K := K) h, qmk_toField, ofNat_one]
+
+theorem bf16_min_normal_eq :
+    (bf16PosValQ 0x0080).toField K = 1 / ofNat K (pow2Nat 126) := by
+  have h : QRat.eqB (bf16PosValQ 0x0080) (QRat.mkNorm (1 : Nat) (pow2Nat 126) (pow2Nat_pos 126)) = true := by decide
+  rw [QRat.eqB_sound (K := K) h, qmk_toField, ofNat_one]
+
+theorem bf16_min_subnormal_eq :
+    (bf16PosValQ 0x0001).toField K = 1 / ofNat K (pow2Nat 133) := by
+  have h : QRat.eqB (bf16PosValQ 0x0001) (QRat.mkNorm (1 : Nat) (pow2Nat 133) (pow2Nat_pos 133)) = true := by decide
   rw [QRat.eqB_sound (K := K) h, qmk_toField, ofNat_one]
 
 /-- Exact finite rational Taylor partial sum `∑_{k=0}^{12} 7^k / k!` for `e^7`. -/
@@ -196,9 +298,9 @@ def exp7Taylor12 : QRat :=
       go m nextTerm (QRat.add acc nextTerm)
   go 12 QRat.one QRat.one
 
-/-- **Exact `FP8 E4M3FN` Underflow Threshold at `Δ = 7`:**
-    Since `∑_{k=0}^{12} 7^k / k! > 1024`, `e^{-7} < 1 / 1024 = (1/2) · 2^{-9}`, strictly below
-    half the smallest positive `FP8 E4M3FN` subnormal `2^{-9} = 1/512`, forcing RNE flush to `0`. -/
+/-- **Exact `FP8 E4M3FN` Underflow Sufficiency at `Δ = 7`:**
+    `∑_{k=0}^{12} 7^k / k! > 1024 ⟹ e^{-7} < 2^{-10}`, strictly below the RNE zero-flush
+    midpoint of `0x01 = 2^{-9}`. -/
 theorem fp8_e4m3fn_delta7_underflow :
     ofNat K 1024 < exp7Taylor12.toField K := by
   have h : QRat.ltB (QRat.mkNorm (1024 : Nat) 1 (by omega)) exp7Taylor12 = true := by decide
@@ -206,16 +308,62 @@ theorem fp8_e4m3fn_delta7_underflow :
   rw [qmk_toField, ofNat_one, div_one] at hK
   exact hK
 
-/-- **Exact `bfloat16` Underflow Threshold at `Δ = 89`:**
-    Using `163/60 = ∑_{k=0}^{5} 1/k! < e`, `(163/60)^89 > 2^128`, certifying `e^{-89} < 2^{-128}`
-    (strictly below the `bfloat16` normal threshold `2^{-126}`). -/
-theorem bf16_delta89_underflow :
-    ofNat K (pow2Nat 128) < powK (ofNat K 163 / ofNat K 60) 89 := by
+/-- **Exact `FP8 E4M3FN` Minimality at `Δ = 6`:**
+    Since `e < 2719/1000`, `(2719/1000)^6 < 1024 ⟹ e^{-6} > 2^{-10}`, so `Δ = 7` is minimal. -/
+theorem fp8_e4m3fn_delta6_survives :
+    powK (ofNat K 2719 / ofNat K 1000) 6 < ofNat K 1024 := by
   rw [powK_div (ofNat_ne_zero (by omega)), powK_ofNat, powK_ofNat]
-  have hden : (0 : K) < ofNat K (Nat.pow 60 89) := ofNat_pos (Nat.pow_pos (by omega))
+  have hden : (0 : K) < ofNat K (Nat.pow 1000 6) := ofNat_pos (Nat.pow_pos (by omega))
+  apply (div_lt_iff_pos hden).mpr
+  rw [← ofNat_mul]
+  have hnat : Nat.pow 2719 6 < 1024 * Nat.pow 1000 6 := by decide
+  exact ofNat_lt_of_lt hnat
+
+/-- **Exact `bfloat16` FTZ Underflow Sufficiency at `Δ = 88`:**
+    Using `1359/500 < ∑_{k=0}^7 1/k! < e`, `(1359/500)^88 > 2^126 ⟹ e^{-88} < 2^{-126}`
+    (flushed to zero under flush-to-zero mode). -/
+theorem bf16_delta88_ftz_underflow :
+    ofNat K (pow2Nat 126) < powK (ofNat K 1359 / ofNat K 500) 88 := by
+  rw [powK_div (ofNat_ne_zero (by omega)), powK_ofNat, powK_ofNat]
+  have hden : (0 : K) < ofNat K (Nat.pow 500 88) := ofNat_pos (Nat.pow_pos (by omega))
   apply (lt_div_iff_pos hden).mpr
   rw [← ofNat_mul]
-  have hnat : pow2Nat 128 * Nat.pow 60 89 < Nat.pow 163 89 := by decide
+  have hnat : pow2Nat 126 * Nat.pow 500 88 < Nat.pow 1359 88 := by decide
+  exact ofNat_lt_of_lt hnat
+
+/-- **Exact `bfloat16` FTZ Minimality at `Δ = 87`:**
+    Using `e < 2719/1000`, `(2719/1000)^87 < 2^126 ⟹ e^{-87} > 2^{-126}`, so `Δ = 88` is minimal under FTZ. -/
+theorem bf16_delta87_ftz_survives :
+    powK (ofNat K 2719 / ofNat K 1000) 87 < ofNat K (pow2Nat 126) := by
+  rw [powK_div (ofNat_ne_zero (by omega)), powK_ofNat, powK_ofNat]
+  have hden : (0 : K) < ofNat K (Nat.pow 1000 87) := ofNat_pos (Nat.pow_pos (by omega))
+  apply (div_lt_iff_pos hden).mpr
+  rw [← ofNat_mul]
+  have hnat : Nat.pow 2719 87 < pow2Nat 126 * Nat.pow 1000 87 := by decide
+  exact ofNat_lt_of_lt hnat
+
+/-- **Exact `bfloat16` IEEE Gradual Underflow Sufficiency at `Δ = 93`:**
+    Minimum positive subnormal is `0x0001 = 2^{-133}`, so RNE flushes strictly below `2^{-134}`.
+    `(1359/500)^93 > 2^134 ⟹ e^{-93} < 2^{-134}`. -/
+theorem bf16_delta93_ieee_underflow :
+    ofNat K (pow2Nat 134) < powK (ofNat K 1359 / ofNat K 500) 93 := by
+  rw [powK_div (ofNat_ne_zero (by omega)), powK_ofNat, powK_ofNat]
+  have hden : (0 : K) < ofNat K (Nat.pow 500 93) := ofNat_pos (Nat.pow_pos (by omega))
+  apply (lt_div_iff_pos hden).mpr
+  rw [← ofNat_mul]
+  have hnat : pow2Nat 134 * Nat.pow 500 93 < Nat.pow 1359 93 := by decide
+  exact ofNat_lt_of_lt hnat
+
+/-- **Exact `bfloat16` IEEE Gradual Underflow Minimality at `Δ = 92`:**
+    `(2719/1000)^92 < 2^134 ⟹ e^{-92} > 2^{-134}` (survives as a representable BF16 subnormal),
+    so `Δ = 93` is the exact minimal integer threshold under IEEE gradual underflow. -/
+theorem bf16_delta92_ieee_survives :
+    powK (ofNat K 2719 / ofNat K 1000) 92 < ofNat K (pow2Nat 134) := by
+  rw [powK_div (ofNat_ne_zero (by omega)), powK_ofNat, powK_ofNat]
+  have hden : (0 : K) < ofNat K (Nat.pow 1000 92) := ofNat_pos (Nat.pow_pos (by omega))
+  apply (div_lt_iff_pos hden).mpr
+  rw [← ofNat_mul]
+  have hnat : Nat.pow 2719 92 < pow2Nat 134 * Nat.pow 1000 92 := by decide
   exact ofNat_lt_of_lt hnat
 
 end BF16Drift

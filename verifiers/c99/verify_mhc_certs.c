@@ -815,26 +815,134 @@ int main(int argc, char **argv) {
             big_from_u64(&lbB, strict_lb);
             big_mul(&rhs2, &lbB, &tD);
             if (big_cmp(&tN, &rhs2) <= 0) return fail("fp8 taylor <= strict_lb");
+            /* Verify FP8 delta=6 minimality using certified e_ub >= 31967/11760 */
+            {
+                BigU eUN, eUD, c31967, c11760, pUN, pUD, rhsM;
+                uint64_t eu64 = 0, ed64 = 0, ds = 0;
+                if (!parse_rat_u(obj_get(fp8, "e_rational_ub"), &eUN, &eUD)) return fail("fp8 e_ub");
+                big_from_u64(&c31967, 31967u); big_from_u64(&c11760, 11760u);
+                if (rat_cmp(&eUN, &eUD, &c31967, &c11760) < 0) return fail("fp8 e_ub < 31967/11760");
+                if (!j_to_u64(obj_get(fp8, "delta_survives"), &ds)) return fail("fp8 delta_survives");
+                if (!j_to_u64(obj_get(fp8, "e_rational_ub")->items[0], &eu64)) return fail("fp8 eu64");
+                if (!j_to_u64(obj_get(fp8, "e_rational_ub")->items[1], &ed64)) return fail("fp8 ed64");
+                if (big_pow_u32(&pUN, (uint32_t)eu64, (uint32_t)ds) ||
+                    big_pow_u32(&pUD, (uint32_t)ed64, (uint32_t)ds)) return fail("fp8 min pow");
+                if (big_mul(&rhsM, &lbB, &pUD)) return fail("fp8 min mul");
+                if (big_cmp(&pUN, &rhsM) >= 0) return fail("fp8 delta_survives failed");
+            }
             (void)tmp;
         }
 
-        /* 4c. BF16 delta=89 underflow: (163/60)^89 > 2^128 */
+        /* 4b2. Contrast Model B: sequential BF16 row contraction (1023/1024 -> < 9431/10000) */
         {
-            const JVal *bf89 = obj_get(hw, "bf16_delta89_underflow");
-            BigU eN, eD, c163, c60, pN, pD, p2;
-            uint64_t delta = 0, exp2 = 0, en64 = 0, ed64 = 0;
-            if (!parse_rat_u(obj_get(bf89, "e_rational_lb"), &eN, &eD)) return fail("bf89 e_lb");
-            big_from_u64(&c163, 163u); big_from_u64(&c60, 60u);
-            if (rat_cmp(&eN, &eD, &c163, &c60) > 0) return fail("bf89 e_lb > 163/60");
-            if (!j_to_u64(obj_get(bf89, "delta"), &delta) || delta == 0) return fail("bf89 delta");
-            if (!j_to_u64(obj_get(bf89, "power_of_2_lb_exp"), &exp2) || exp2 != 128) return fail("bf89 exp2");
-            if (!j_to_u64(obj_get(bf89, "e_rational_lb")->items[0], &en64)) return fail("bf89 en");
-            if (!j_to_u64(obj_get(bf89, "e_rational_lb")->items[1], &ed64)) return fail("bf89 ed");
-            if (big_pow_u32(&pN, (uint32_t)en64, (uint32_t)delta) ||
-                big_pow_u32(&pD, (uint32_t)ed64, (uint32_t)delta)) return fail("bf89 pow");
-            p2 = pD;
-            big_shl_bits(&p2, (int)exp2);
-            if (big_cmp(&pN, &p2) <= 0) return fail("bf89 (163/60)^89 <= 2^128");
+            const JVal *bseq = obj_get(hw, "bf16_sequential_row_contraction");
+            const JVal *s_in = obj_get(bseq, "in_hex");
+            const JVal *s_ps = obj_get(bseq, "partial_sums_hex");
+            const JVal *s_out = obj_get(bseq, "out_hex");
+            BigU siN[4], siD[4], psN[3], psD[3], expSN, expSD, snN, snD, expNN, expND, ubN, ubD;
+            uint32_t pcode[3];
+            int k2;
+            if (!bseq || !s_in || s_in->len != 4 || !s_ps || s_ps->len != 3 || !s_out || s_out->len != 4)
+                return fail("bf16 seq schema");
+            for (k2 = 0; k2 < 4; ++k2) {
+                uint32_t c = 0;
+                if (!parse_hex_u32(s_in->items[k2], &c) || !decode_bf16_pos(c, &siN[k2], &siD[k2]))
+                    return fail("bf16 seq in");
+            }
+            for (k2 = 0; k2 < 3; ++k2) {
+                BigU aN, aD;
+                if (!parse_hex_u32(s_ps->items[k2], &pcode[k2]) ||
+                    !decode_bf16_pos(pcode[k2], &psN[k2], &psD[k2])) return fail("bf16 seq ps");
+                if (k2 == 0) rat_add(&aN, &aD, &siN[0], &siD[0], &siN[1], &siD[1]);
+                else rat_add(&aN, &aD, &psN[k2 - 1], &psD[k2 - 1], &siN[k2 + 1], &siD[k2 + 1]);
+                if (!check_bf16_rne(&aN, &aD, pcode[k2])) return fail("bf16 seq sum RNE");
+            }
+            if (!parse_rat_u(obj_get(bseq, "sum_exact"), &expSN, &expSD)) return fail("bf16 seq sum_exact");
+            if (!rat_eq(&psN[2], &psD[2], &expSN, &expSD)) return fail("bf16 seq sum mismatch");
+            big_from_u64(&snN, 0u); big_from_u64(&snD, 1u);
+            for (k2 = 0; k2 < 4; ++k2) {
+                uint32_t oc = 0;
+                BigU oN, oD, qN, qD, tN, tD;
+                if (!parse_hex_u32(s_out->items[k2], &oc) || !decode_bf16_pos(oc, &oN, &oD))
+                    return fail("bf16 seq out");
+                big_mul(&qN, &siN[k2], &psD[2]);
+                big_mul(&qD, &siD[2], &psN[2]);
+                if (!check_bf16_rne(&qN, &qD, oc)) return fail("bf16 seq quot RNE");
+                rat_add(&tN, &tD, &snN, &snD, &oN, &oD);
+                snN = tN; snD = tD;
+            }
+            if (!parse_rat_u(obj_get(bseq, "normalized_row_sum_exact"), &expNN, &expND)) return fail("bf16 seq nsum");
+            if (!rat_eq(&snN, &snD, &expNN, &expND)) return fail("bf16 seq nsum mismatch");
+            if (!parse_rat_u(obj_get(bseq, "composite_60layer_ub"), &ubN, &ubD)) return fail("bf16 seq ub60");
+            {
+                uint64_t rn64 = 0, rd64 = 0;
+                BigU pN, pD, l, r;
+                if (!j_to_u64(obj_get(bseq, "normalized_row_sum_exact")->items[0], &rn64)) return fail("seq rn");
+                if (!j_to_u64(obj_get(bseq, "normalized_row_sum_exact")->items[1], &rd64)) return fail("seq rd");
+                if (big_pow_u32(&pN, (uint32_t)rn64, 60u) || big_pow_u32(&pD, (uint32_t)rd64, 60u)) return fail("seq p60");
+                if (big_mul(&l, &pN, &ubD) || big_mul(&r, &pD, &ubN)) return fail("seq cmp60");
+                if (big_cmp(&l, &r) >= 0) return fail("bf16 seq 60-layer contraction failed");
+            }
+        }
+
+        /* 4c. Exact minimal BF16 underflow thresholds: FTZ Delta=88/87, IEEE gradual Delta=93/92 */
+        {
+            const JVal *bfu = obj_get(hw, "bf16_exact_underflow_thresholds");
+            BigU eLN, eLD, eUN, eUD, c685, c252, c31967, c11760;
+            uint64_t eln = 0, eld = 0, eun = 0, eud = 0;
+            uint64_t ftz_e = 0, ftz_u = 0, ftz_s = 0, ieee_e = 0, ieee_u = 0, ieee_s = 0;
+            uint32_t h_norm = 0, h_sub = 0;
+            BigU mnN, mnD, msN, msD, one, p2;
+            if (!bfu) return fail("bf16_exact_underflow_thresholds missing");
+            if (!parse_rat_u(obj_get(bfu, "e_rational_lb"), &eLN, &eLD)) return fail("bfu e_lb");
+            if (!parse_rat_u(obj_get(bfu, "e_rational_ub"), &eUN, &eUD)) return fail("bfu e_ub");
+            big_from_u64(&c685, 685u); big_from_u64(&c252, 252u);
+            big_from_u64(&c31967, 31967u); big_from_u64(&c11760, 11760u);
+            if (rat_cmp(&eLN, &eLD, &c685, &c252) > 0) return fail("bfu e_lb > 685/252");
+            if (rat_cmp(&eUN, &eUD, &c31967, &c11760) < 0) return fail("bfu e_ub < 31967/11760");
+            if (!j_to_u64(obj_get(bfu, "e_rational_lb")->items[0], &eln) ||
+                !j_to_u64(obj_get(bfu, "e_rational_lb")->items[1], &eld) ||
+                !j_to_u64(obj_get(bfu, "e_rational_ub")->items[0], &eun) ||
+                !j_to_u64(obj_get(bfu, "e_rational_ub")->items[1], &eud)) return fail("bfu e u64");
+            if (!parse_hex_u32(obj_get(bfu, "ftz_min_normal_hex"), &h_norm) ||
+                !parse_hex_u32(obj_get(bfu, "ieee_min_subnormal_hex"), &h_sub)) return fail("bfu hex");
+            if (!j_to_u64(obj_get(bfu, "ftz_exp2"), &ftz_e) ||
+                !j_to_u64(obj_get(bfu, "ftz_delta_underflow"), &ftz_u) ||
+                !j_to_u64(obj_get(bfu, "ftz_delta_survives"), &ftz_s) ||
+                !j_to_u64(obj_get(bfu, "ieee_flush_exp2"), &ieee_e) ||
+                !j_to_u64(obj_get(bfu, "ieee_delta_underflow"), &ieee_u) ||
+                !j_to_u64(obj_get(bfu, "ieee_delta_survives"), &ieee_s)) return fail("bfu ints");
+            if (!decode_bf16_pos(h_norm, &mnN, &mnD) || !decode_bf16_pos(h_sub, &msN, &msD))
+                return fail("bfu decode");
+            big_from_u64(&one, 1u);
+            big_from_u64(&p2, 1u); big_shl_bits(&p2, (int)ftz_e);
+            if (!rat_eq(&mnN, &mnD, &one, &p2)) return fail("bfu min normal != 2^-126");
+            big_from_u64(&p2, 1u); big_shl_bits(&p2, (int)(ieee_e - 1));
+            if (!rat_eq(&msN, &msD, &one, &p2)) return fail("bfu min subnormal != 2^-133");
+            /* FTZ: e_lb^88 > 2^126 and e_ub^87 < 2^126 */
+            {
+                BigU pN, pD, rhs2;
+                if (big_pow_u32(&pN, (uint32_t)eln, (uint32_t)ftz_u) ||
+                    big_pow_u32(&pD, (uint32_t)eld, (uint32_t)ftz_u)) return fail("ftz u pow");
+                rhs2 = pD; big_shl_bits(&rhs2, (int)ftz_e);
+                if (big_cmp(&pN, &rhs2) <= 0) return fail("bf16 FTZ delta underflow failed");
+                if (big_pow_u32(&pN, (uint32_t)eun, (uint32_t)ftz_s) ||
+                    big_pow_u32(&pD, (uint32_t)eud, (uint32_t)ftz_s)) return fail("ftz s pow");
+                rhs2 = pD; big_shl_bits(&rhs2, (int)ftz_e);
+                if (big_cmp(&pN, &rhs2) >= 0) return fail("bf16 FTZ delta survives failed");
+            }
+            /* IEEE gradual: e_lb^93 > 2^134 and e_ub^92 < 2^134 */
+            {
+                BigU pN, pD, rhs2;
+                if (big_pow_u32(&pN, (uint32_t)eln, (uint32_t)ieee_u) ||
+                    big_pow_u32(&pD, (uint32_t)eld, (uint32_t)ieee_u)) return fail("ieee u pow");
+                rhs2 = pD; big_shl_bits(&rhs2, (int)ieee_e);
+                if (big_cmp(&pN, &rhs2) <= 0) return fail("bf16 IEEE delta underflow failed");
+                if (big_pow_u32(&pN, (uint32_t)eun, (uint32_t)ieee_s) ||
+                    big_pow_u32(&pD, (uint32_t)eud, (uint32_t)ieee_s)) return fail("ieee s pow");
+                rhs2 = pD; big_shl_bits(&rhs2, (int)ieee_e);
+                if (big_cmp(&pN, &rhs2) >= 0) return fail("bf16 IEEE delta survives failed");
+            }
         }
 
         /* 4d. Permanent underflow trap */

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Adversarial negative tamper / falsifiability test suite (14 mutations across Python & C99)."""
+"""Adversarial negative tamper / falsifiability test suite (16 mutations across Python & C99)."""
 
 import copy
 import json
@@ -37,6 +37,8 @@ def build_mutations(base: dict):
     add("12_fp8_wrong_taylor_lb", lambda d: d["hardware_precision"]["fp8_e4m3fn_delta7_underflow"].__setitem__("taylor_e7_strict_lb", 2000))
     add("13_s4_duplicate_perm", lambda d: d["bvn24_s4_permutations"].__setitem__(23, d["bvn24_s4_permutations"][0]))
     add("14_dual_newton_tamper_det", lambda d: d["dual_newton_3x3_cramer"]["det_exact"].__setitem__(0, d["dual_newton_3x3_cramer"]["det_exact"][0] + 1))
+    add("15_bf16_ftz_false_delta87", lambda d: d["hardware_precision"]["bf16_exact_underflow_thresholds"].__setitem__("ftz_delta_underflow", 87))
+    add("16_bf16_ieee_false_delta89", lambda d: d["hardware_precision"]["bf16_exact_underflow_thresholds"].__setitem__("ieee_delta_underflow", 89))
 
     return muts
 

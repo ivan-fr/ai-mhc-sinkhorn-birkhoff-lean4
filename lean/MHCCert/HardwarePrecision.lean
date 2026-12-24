@@ -1,0 +1,370 @@
+import MHCCert.SinkhornExact
+
+/-!
+# Bit-Exact IEEE-754 `bfloat16` & `FP8 E4M3FN` Hardware Counterexamples for DeepSeek `mHC`
+
+100% pure-kernel Lean 4.37.0 (zero Mathlib, zero `sorry`, zero `native_decide`).
+Proves unconditionally over ANY `OrderedField K`:
+1. Exact IEEE-754 `bfloat16` decoder `bf16PosValQ` and `FP8 E4M3FN` decoder `fp8E4M3FNPosValQ`.
+2. **Benign `bfloat16` Row-Normalization Drift Theorem (`bf16_benign_row_norm_sum_eq`,
+   `bf16_benign_60layer_amplification`):**
+   On the completely well-conditioned positive `bfloat16` row `[0x3f81, 0x3f93, 0x3f93, 0x3f93]`
+   (`= [129/128, 147/128, 147/128, 147/128]`, condition ratio `147/129 ≈ 1.14`), exact IEEE-754
+   `bfloat16` RNE summation yields `0x408e = 71/16`, exact `bfloat16` RNE division yields
+   `[0x3e69, 0x3e85, 0x3e85, 0x3e85] = [233/1024, 133/512, 133/512, 133/512]`, whose exact sum is
+   `1031 / 1024 > 1` (`+7/1024` per layer), producing `(1031 / 1024)^60 > 15049/10000 > 3/2`
+   over 60 layers — breaking forward non-expansiveness even on symmetric circulant matrices.
+3. **Exact `FP8 E4M3FN` (`Δ = 7`) & `bfloat16` (`Δ = 89`) Underflow Thresholds:**
+   - Smallest positive `FP8 E4M3FN` value is `1/512` (subnormal `0x01`), so any positive number
+     `< 1/1024` rounds strictly to `0`. Exact rational Taylor partial sum `∑_{k=0}^{12} 7^k / k! > 1024`
+     certifies `e^{-7} < 1/1024`, forcing `exp(-7)` to flush to exact `0` in `FP8 E4M3FN`.
+   - Using `163/60 = ∑_{k=0}^{5} 1/k! < e`, `(163/60)^89 > 2^128` certifies `e^{-89} < 2^{-128}`,
+     flushing `exp(-89)` below `bfloat16` normal range (`2^{-126}`).
+4. **Permanent Non-Birkhoff Fixed-Point Trap (`underflow_sinkhorn_permanent_trap`):**
+   Once off-support entries flush to `0`, the resulting `4 × 4` matrix `trapMat4`
+   (`rows 0..2 = [1, 0, 0, 0]`, `row 3 = [1, 1, 1, 1]`) satisfies `3 < colSum (sinkhornIter trapMat4 t) 0`
+   for EVERY `t ≥ 0` (and in particular EVERY `t ≥ 1`), permanently destroying Birkhoff convergence.
+-/
+
+namespace MHCCert
+
+/-! ## Section 1: Exact IEEE-754 `bfloat16` & `FP8 E4M3FN` Bit-Level Rational Decoders -/
+
+/-- Exact positive rational value of a non-negative `bfloat16` 16-bit word
+    (bit 15 = 0, exponent `e ∈ 0..254`, 7-bit mantissa `m ∈ 0..127`). -/
+def bf16PosValQ (code : Nat) : QRat :=
+  let e := (code / 128) % 256
+  let m := code % 128
+  if e == 0 then
+    QRat.mkNorm (m : Int) (pow2Nat 133) (pow2Nat_pos 133)
+  else if e ≥ 134 then
+    let num : Int := ((128 + m) * pow2Nat (e - 134) : Nat)
+    QRat.mkNorm num 1 (by omega)
+  else
+    let shift := 134 - e
+    QRat.mkNorm ((128 + m : Nat) : Int) (pow2Nat shift) (pow2Nat_pos shift)
+
+/-- Exact positive rational value of an `FP8 E4M3FN` 8-bit unsigned code (`0..126`, `127 = NaN`). -/
+def fp8E4M3FNPosValQ (code : Nat) : QRat :=
+  let e := (code / 8) % 16
+  let m := code % 8
+  if e == 0 then
+    QRat.mkNorm (m : Int) 512 (by omega)
+  else if e ≥ 10 then
+    let num : Int := ((8 + m) * pow2Nat (e - 10) : Nat)
+    QRat.mkNorm num 1 (by omega)
+  else
+    let shift := 10 - e
+    QRat.mkNorm ((8 + m : Nat) : Int) (pow2Nat shift) (pow2Nat_pos shift)
+
+/-- Exact positive `bfloat16` RNE predicate over any `OrderedField K`:
+    code `c` is the exact IEEE-754 round-to-nearest-even encoding of `x` within normal codes
+    `1 ≤ c < 0x7f7f` if `x` lies strictly closer to `bf16PosValQ c` than to `c - 1` and `c + 1`
+    (or on the exact midpoint with even `c`). -/
+def IsBF16PosRNE {K : Type u} [OrderedField K] (x : K) (c : Nat) : Prop :=
+  let v := (bf16PosValQ c).toField K
+  let vlo := (bf16PosValQ (c - 1)).toField K
+  let vhi := (bf16PosValQ (c + 1)).toField K
+  if c % 2 == 0 then
+    vlo + v ≤ (1 + 1) * x ∧ (1 + 1) * x ≤ v + vhi
+  else
+    vlo + v < (1 + 1) * x ∧ (1 + 1) * x < v + vhi
+
+/-! ## Section 2: Benign Symmetric `bfloat16` Row-Normalization Drift (`1031 / 1024`) -/
+
+section BF16Drift
+
+variable {K : Type u} [OrderedField K]
+
+theorem bf16_0x3f81_val : (bf16PosValQ 0x3f81).toField K = ofNat K 129 / ofNat K 128 := by
+  have h : QRat.eqB (bf16PosValQ 0x3f81) (QRat.mkNorm (129 : Nat) 128 (by omega)) = true := by decide
+  rw [QRat.eqB_sound (K := K) h, qmk_toField]
+
+theorem bf16_0x3f93_val : (bf16PosValQ 0x3f93).toField K = ofNat K 147 / ofNat K 128 := by
+  have h : QRat.eqB (bf16PosValQ 0x3f93) (QRat.mkNorm (147 : Nat) 128 (by omega)) = true := by decide
+  rw [QRat.eqB_sound (K := K) h, qmk_toField]
+
+theorem bf16_0x408e_val : (bf16PosValQ 0x408e).toField K = ofNat K 71 / ofNat K 16 := by
+  have h : QRat.eqB (bf16PosValQ 0x408e) (QRat.mkNorm (71 : Nat) 16 (by omega)) = true := by decide
+  rw [QRat.eqB_sound (K := K) h, qmk_toField]
+
+theorem bf16_0x3e69_val : (bf16PosValQ 0x3e69).toField K = ofNat K 233 / ofNat K 1024 := by
+  have h : QRat.eqB (bf16PosValQ 0x3e69) (QRat.mkNorm (233 : Nat) 1024 (by omega)) = true := by decide
+  rw [QRat.eqB_sound (K := K) h, qmk_toField]
+
+theorem bf16_0x3e85_val : (bf16PosValQ 0x3e85).toField K = ofNat K 133 / ofNat K 512 := by
+  have h : QRat.eqB (bf16PosValQ 0x3e85) (QRat.mkNorm (133 : Nat) 512 (by omega)) = true := by decide
+  rw [QRat.eqB_sound (K := K) h, qmk_toField]
+
+/-- Exact `bfloat16` RNE sum of `[0x3f81, 0x3f93, 0x3f93, 0x3f93]` is `0x408e = 71/16`. -/
+theorem bf16_witness_sum_rne :
+    let a := (bf16PosValQ 0x3f81).toField K
+    let b := (bf16PosValQ 0x3f93).toField K
+    IsBF16PosRNE (a + b + b + b) 0x408e := by
+  dsimp only [IsBF16PosRNE]
+  have heven : (0x408e % 2 == 0) = true := by decide
+  simp only [heven, ↓reduceIte]
+  let qA := bf16PosValQ 0x3f81
+  let qB := bf16PosValQ 0x3f93
+  let qSum : QRat := qA + qB + qB + qB
+  let qTwo : QRat := QRat.mkNorm (2 : Nat) 1 (by omega)
+  have hlo : QRat.leB (bf16PosValQ 0x408d + bf16PosValQ 0x408e) (qTwo * qSum) = true := by decide
+  have hhi : QRat.leB (qTwo * qSum) (bf16PosValQ 0x408e + bf16PosValQ 0x408f) = true := by decide
+  have hloK := QRat.leB_sound (K := K) hlo
+  have hhiK := QRat.leB_sound (K := K) hhi
+  have hq2 : qTwo.toField K = (1 + 1 : K) := by
+    dsimp only [qTwo]; rw [qmk_toField, ofNat_one, div_one]
+    change (0 : K) + 1 + 1 = 1 + 1; rw [OrderedField.zero_add]
+  simp only [qSum, QRat.toField_add, QRat.toField_mul, hq2] at hloK hhiK
+  exact ⟨hloK, hhiK⟩
+
+/-- Exact `bfloat16` RNE quotients `0x3f81 / 0x408e -> 0x3e69` and `0x3f93 / 0x408e -> 0x3e85`. -/
+theorem bf16_witness_quotients_rne :
+    IsBF16PosRNE ((bf16PosValQ 0x3f81).toField K / (bf16PosValQ 0x408e).toField K) 0x3e69 ∧
+    IsBF16PosRNE ((bf16PosValQ 0x3f93).toField K / (bf16PosValQ 0x408e).toField K) 0x3e85 := by
+  let qA := bf16PosValQ 0x3f81
+  let qB := bf16PosValQ 0x3f93
+  let qS := bf16PosValQ 0x408e
+  let qTwo : QRat := QRat.mkNorm (2 : Nat) 1 (by omega)
+  have hS_ne : qS.num ≠ 0 := by decide
+  have hq2 : qTwo.toField K = (1 + 1 : K) := by
+    dsimp only [qTwo]; rw [qmk_toField, ofNat_one, div_one]
+    change (0 : K) + 1 + 1 = 1 + 1; rw [OrderedField.zero_add]
+  constructor
+  · dsimp only [IsBF16PosRNE]
+    have hodd : (0x3e69 % 2 == 0) = false := by decide
+    simp only [hodd, Bool.false_eq_true, ↓reduceIte]
+    have hlo : QRat.ltB (bf16PosValQ 0x3e68 + bf16PosValQ 0x3e69) (qTwo * QRat.div qA qS) = true := by decide
+    have hhi : QRat.ltB (qTwo * QRat.div qA qS) (bf16PosValQ 0x3e69 + bf16PosValQ 0x3e6a) = true := by decide
+    have hloK := QRat.ltB_sound (K := K) hlo
+    have hhiK := QRat.ltB_sound (K := K) hhi
+    simp only [QRat.toField_add, QRat.toField_mul, QRat.toField_div _ _ hS_ne, hq2] at hloK hhiK
+    exact ⟨hloK, hhiK⟩
+  · dsimp only [IsBF16PosRNE]
+    have hodd : (0x3e85 % 2 == 0) = false := by decide
+    simp only [hodd, Bool.false_eq_true, ↓reduceIte]
+    have hlo : QRat.ltB (bf16PosValQ 0x3e84 + bf16PosValQ 0x3e85) (qTwo * QRat.div qB qS) = true := by decide
+    have hhi : QRat.ltB (qTwo * QRat.div qB qS) (bf16PosValQ 0x3e85 + bf16PosValQ 0x3e86) = true := by decide
+    have hloK := QRat.ltB_sound (K := K) hlo
+    have hhiK := QRat.ltB_sound (K := K) hhi
+    simp only [QRat.toField_add, QRat.toField_mul, QRat.toField_div _ _ hS_ne, hq2] at hloK hhiK
+    exact ⟨hloK, hhiK⟩
+
+/-- **Benign `bfloat16` Row-Normalization Drift Theorem:**
+    The exact sum of the `bfloat16`-normalized row `[0x3e69, 0x3e85, 0x3e85, 0x3e85]` equals
+    `1031 / 1024 > 1`, and over `L = 60` layers `(1031 / 1024)^60 > 15049 / 10000 > 3/2`. -/
+theorem bf16_benign_row_norm_sum_eq :
+    (bf16PosValQ 0x3e69).toField K + (bf16PosValQ 0x3e85).toField K +
+      (bf16PosValQ 0x3e85).toField K + (bf16PosValQ 0x3e85).toField K =
+      ofNat K 1031 / ofNat K 1024 := by
+  let qRa := bf16PosValQ 0x3e69
+  let qRb := bf16PosValQ 0x3e85
+  let qSum : QRat := qRa + qRb + qRb + qRb
+  have h : QRat.eqB qSum (QRat.mkNorm (1031 : Nat) 1024 (by omega)) = true := by decide
+  have heq := QRat.eqB_sound (K := K) h
+  simp only [qSum, QRat.toField_add, qmk_toField] at heq
+  exact heq
+
+theorem bf16_benign_60layer_amplification :
+    ofNat K 15049 / ofNat K 10000 < powK (ofNat K 1031 / ofNat K 1024) 60 := by
+  rw [powK_div (ofNat_ne_zero (by omega)), powK_ofNat, powK_ofNat]
+  have h10000 : (0 : K) < ofNat K 10000 := ofNat_pos (by omega)
+  have hden : (0 : K) < ofNat K (Nat.pow 1024 60) := ofNat_pos (Nat.pow_pos (by omega))
+  apply (div_lt_iff_pos h10000).mpr
+  rw [OrderedField.mul_comm, mul_div_assoc _ _ (ne_of_gt hden)]
+  apply (lt_div_iff_pos hden).mpr
+  rw [← ofNat_mul, ← ofNat_mul]
+  have hnat : 15049 * Nat.pow 1024 60 < 10000 * Nat.pow 1031 60 := by decide
+  exact ofNat_lt_of_lt hnat
+
+/-! ## Section 3: Exact `FP8 E4M3FN` (`Δ = 7`) & `bfloat16` (`Δ = 89`) Underflow Thresholds -/
+
+theorem fp8_e4m3fn_min_pos_eq :
+    (fp8E4M3FNPosValQ 0x01).toField K = 1 / ofNat K 512 := by
+  have h : QRat.eqB (fp8E4M3FNPosValQ 0x01) (QRat.mkNorm (1 : Nat) 512 (by omega)) = true := by decide
+  rw [QRat.eqB_sound (K := K) h, qmk_toField, ofNat_one]
+
+/-- Exact finite rational Taylor partial sum `∑_{k=0}^{12} 7^k / k!` for `e^7`. -/
+def exp7Taylor12 : QRat :=
+  let rec go (k : Nat) (term acc : QRat) : QRat :=
+    match k with
+    | 0 => acc
+    | m + 1 =>
+      let idx := 13 - (m + 1)
+      let nextTerm := QRat.div (QRat.mul term (QRat.mkNorm (7 : Nat) 1 (by omega)))
+                               (QRat.mkNorm (idx : Int) 1 (by omega))
+      go m nextTerm (QRat.add acc nextTerm)
+  go 12 QRat.one QRat.one
+
+/-- **Exact `FP8 E4M3FN` Underflow Threshold at `Δ = 7`:**
+    Since `∑_{k=0}^{12} 7^k / k! > 1024`, `e^{-7} < 1 / 1024 = (1/2) · 2^{-9}`, strictly below
+    half the smallest positive `FP8 E4M3FN` subnormal `2^{-9} = 1/512`, forcing RNE flush to `0`. -/
+theorem fp8_e4m3fn_delta7_underflow :
+    ofNat K 1024 < exp7Taylor12.toField K := by
+  have h : QRat.ltB (QRat.mkNorm (1024 : Nat) 1 (by omega)) exp7Taylor12 = true := by decide
+  have hK := QRat.ltB_sound (K := K) h
+  rw [qmk_toField, ofNat_one, div_one] at hK
+  exact hK
+
+/-- **Exact `bfloat16` Underflow Threshold at `Δ = 89`:**
+    Using `163/60 = ∑_{k=0}^{5} 1/k! < e`, `(163/60)^89 > 2^128`, certifying `e^{-89} < 2^{-128}`
+    (strictly below the `bfloat16` normal threshold `2^{-126}`). -/
+theorem bf16_delta89_underflow :
+    ofNat K (pow2Nat 128) < powK (ofNat K 163 / ofNat K 60) 89 := by
+  rw [powK_div (ofNat_ne_zero (by omega)), powK_ofNat, powK_ofNat]
+  have hden : (0 : K) < ofNat K (Nat.pow 60 89) := ofNat_pos (Nat.pow_pos (by omega))
+  apply (lt_div_iff_pos hden).mpr
+  rw [← ofNat_mul]
+  have hnat : pow2Nat 128 * Nat.pow 60 89 < Nat.pow 163 89 := by decide
+  exact ofNat_lt_of_lt hnat
+
+end BF16Drift
+
+/-! ## Section 4: Permanent Non-Birkhoff Fixed-Point Trap After Hardware Underflow -/
+
+section UnderflowTrap
+
+variable {K : Type u} [OrderedField K]
+
+/-- Parametric trapped `4 × 4` matrix: rows `0, 1, 2` are `[1, 0, 0, 0]`, row `3` is `[c, d, d, d]`. -/
+def trappedForm4 (c d : K) : Mat K 4 :=
+  fun i j => if i.val < 3 then (if j.val = 0 then 1 else 0) else (if j.val = 0 then c else d)
+
+/-- The `4 × 4` matrix produced after hardware underflow flushes the off-support `3 × 3`
+    upper-right block of `A_adv(Δ)` to exact `0`: `trappedForm4 1 1`. -/
+def trapMat4 : Mat K 4 := trappedForm4 1 1
+
+theorem trappedForm4_colSum_zero (c d : K) :
+    colSum (trappedForm4 c d) ⟨0, by omega⟩ = ofNat K 3 + c := by
+  unfold colSum trappedForm4
+  rw [sumN_eq_sum4]
+  simp only [show (0 : Nat) < 3 by omega, show (1 : Nat) < 3 by omega,
+    show (2 : Nat) < 3 by omega, show ¬ (3 < 3) by omega, ↓reduceIte]
+  change (1 : K) + 1 + 1 + c = (0 : K) + 1 + 1 + 1 + c
+  rw [OrderedField.zero_add]
+
+theorem trappedForm4_colSum_pos (c d : K) {j : Fin 4} (hj : j.val ≠ 0) :
+    colSum (trappedForm4 c d) j = d := by
+  unfold colSum trappedForm4
+  rw [sumN_eq_sum4]
+  simp only [show (0 : Nat) < 3 by omega, show (1 : Nat) < 3 by omega,
+    show (2 : Nat) < 3 by omega, show ¬ (3 < 3) by omega, hj, ↓reduceIte, OrderedField.zero_add]
+
+/-- Exact invariance of `trappedForm4` under a full DeepSeek Sinkhorn–Knopp step `T_r ∘ T_c`:
+    `(c, d) ↦ (c / (4 c + 9), (3 + c) / (4 c + 9))`. -/
+theorem sinkhornStep_trappedForm4 {c d : K} (hc : 0 < c) (hd : 0 < d) :
+    sinkhornStep (trappedForm4 c d) =
+      trappedForm4 (c / (ofNat K 4 * c + ofNat K 9))
+                   ((ofNat K 3 + c) / (ofNat K 4 * c + ofNat K 9)) := by
+  have h3c_pos : 0 < ofNat K 3 + c := add_pos (ofNat_pos (by omega)) hc
+  have h4c9_pos : 0 < ofNat K 4 * c + ofNat K 9 :=
+    add_pos (OrderedField.mul_pos (ofNat_pos (by omega)) hc) (ofNat_pos (by omega))
+  have hC : ∀ i j : Fin 4,
+      colNorm (trappedForm4 c d) i j =
+        if i.val < 3 then (if j.val = 0 then 1 / (ofNat K 3 + c) else 0)
+        else (if j.val = 0 then c / (ofNat K 3 + c) else 1) := fun i j => by
+    unfold colNorm
+    by_cases hj : j.val = 0
+    · have hj0 : j = ⟨0, by omega⟩ := Fin.ext hj
+      rw [hj0, trappedForm4_colSum_zero]; unfold trappedForm4
+      by_cases hi : i.val < 3 <;> simp [hi]
+    · rw [trappedForm4_colSum_pos c d hj]; unfold trappedForm4
+      by_cases hi : i.val < 3
+      · simp only [hi, hj, ↓reduceIte]
+        apply mul_right_cancel (ne_of_gt hd)
+        rw [div_mul_cancel _ (ne_of_gt hd), zero_mul]
+      · simp only [hi, hj, ↓reduceIte]; exact div_self (ne_of_gt hd)
+  have hrs_lt : ∀ i : Fin 4, i.val < 3 →
+      rowSum (colNorm (trappedForm4 c d)) i = 1 / (ofNat K 3 + c) := fun i hi => by
+    unfold rowSum; rw [sumN_eq_sum4, hC, hC, hC, hC]
+    simp only [hi, show ¬ (1 = 0) by omega, show ¬ (2 = 0) by omega,
+      show ¬ (3 = 0) by omega, ↓reduceIte, add_zero]
+  have hrs_3 : rowSum (colNorm (trappedForm4 c d)) ⟨3, by omega⟩ =
+      (ofNat K 4 * c + ofNat K 9) / (ofNat K 3 + c) := by
+    unfold rowSum; rw [sumN_eq_sum4, hC, hC, hC, hC]
+    simp only [show ¬ (3 < 3) by omega, show ¬ (1 = 0) by omega,
+      show ¬ (2 = 0) by omega, show ¬ (3 = 0) by omega, ↓reduceIte]
+    apply mul_right_cancel (ne_of_gt h3c_pos)
+    rw [right_distrib, right_distrib, right_distrib,
+        div_mul_cancel _ (ne_of_gt h3c_pos), div_mul_cancel _ (ne_of_gt h3c_pos),
+        OrderedField.one_mul]
+    have e3 : (ofNat K 3 + c) + (ofNat K 3 + c) + (ofNat K 3 + c) =
+        ofNat K 3 * (ofNat K 3 + c) := by
+      change (ofNat K 3 + c) + (ofNat K 3 + c) + (ofNat K 3 + c) =
+        ((0 : K) + 1 + 1 + 1) * (ofNat K 3 + c)
+      rw [OrderedField.zero_add]; simp only [right_distrib, OrderedField.one_mul]
+    have hre : c + (ofNat K 3 + c) + (ofNat K 3 + c) + (ofNat K 3 + c) =
+        c + ((ofNat K 3 + c) + (ofNat K 3 + c) + (ofNat K 3 + c)) := by ac_rfl
+    rw [hre, e3, OrderedField.left_distrib, ← ofNat_mul]
+    have h4 : ofNat K 4 * c = c + ofNat K 3 * c := by
+      have : ofNat K 4 = ofNat K 3 + 1 := rfl
+      rw [this, right_distrib, OrderedField.one_mul, OrderedField.add_comm]
+    rw [h4]; ac_rfl
+  funext i j
+  unfold sinkhornStep rowNorm
+  by_cases hi : i.val < 3
+  · rw [hrs_lt i hi, hC]; unfold trappedForm4
+    have hden_pos : 0 < 1 / (ofNat K 3 + c) := div_pos OrderedField.zero_lt_one h3c_pos
+    by_cases hj : j.val = 0
+    · simp only [hi, hj, ↓reduceIte]; exact div_self (ne_of_gt hden_pos)
+    · simp only [hi, hj, ↓reduceIte]
+      apply mul_right_cancel (ne_of_gt hden_pos)
+      rw [div_mul_cancel _ (ne_of_gt hden_pos), zero_mul]
+  · have hi3 : i = ⟨3, by omega⟩ := Fin.ext (show i.val = 3 by have := i.isLt; omega)
+    rw [hi3, hrs_3, hC]; unfold trappedForm4
+    have hden_pos : 0 < (ofNat K 4 * c + ofNat K 9) / (ofNat K 3 + c) := div_pos h4c9_pos h3c_pos
+    by_cases hj : j.val = 0
+    · simp only [show ¬ (3 < 3) by omega, hj, ↓reduceIte]
+      apply mul_right_cancel (ne_of_gt hden_pos)
+      rw [div_mul_cancel _ (ne_of_gt hden_pos),
+          div_mul_div (ne_of_gt h4c9_pos) (ne_of_gt h3c_pos)]
+      apply mul_right_cancel (ne_of_gt (OrderedField.mul_pos h4c9_pos h3c_pos))
+      rw [div_mul_cancel _ (ne_of_gt (OrderedField.mul_pos h4c9_pos h3c_pos))]
+      have hre : c / (ofNat K 3 + c) * ((ofNat K 4 * c + ofNat K 9) * (ofNat K 3 + c)) =
+          (c / (ofNat K 3 + c) * (ofNat K 3 + c)) * (ofNat K 4 * c + ofNat K 9) := by ac_rfl
+      rw [hre, div_mul_cancel _ (ne_of_gt h3c_pos)]
+    · simp only [show ¬ (3 < 3) by omega, hj, ↓reduceIte]
+      apply mul_right_cancel (ne_of_gt hden_pos)
+      rw [div_mul_cancel _ (ne_of_gt hden_pos),
+          div_mul_div (ne_of_gt h4c9_pos) (ne_of_gt h3c_pos),
+          OrderedField.mul_comm (ofNat K 3 + c) (ofNat K 4 * c + ofNat K 9),
+          div_self (ne_of_gt (OrderedField.mul_pos h4c9_pos h3c_pos))]
+
+/-- Explicit `t = 1` iterate of `trapMat4`: row 3 becomes `[1/13, 4/13, 4/13, 4/13]`. -/
+theorem sinkhornStep_trapMat4 :
+    sinkhornStep (trapMat4 (K := K)) = trappedForm4 (1 / ofNat K 13) (ofNat K 4 / ofNat K 13) := by
+  unfold trapMat4
+  rw [sinkhornStep_trappedForm4 OrderedField.zero_lt_one OrderedField.zero_lt_one]
+  have h13 : ofNat K 4 * 1 + ofNat K 9 = ofNat K 13 := by rw [mul_one, ← ofNat_add]
+  have h4 : ofNat K 3 + 1 = ofNat K 4 := rfl
+  rw [h13, h4]
+
+/-- **Permanent Non-Birkhoff Fixed-Point Trap Theorem (`underflow_sinkhorn_permanent_trap`):**
+    For EVERY `t : Nat`, `3 < colSum (sinkhornIter trapMat4 t) 0`: once hardware underflow flushes
+    the `3 × 3` off-support block to exact `0`, NO finite number of Sinkhorn–Knopp iterations can
+    ever restore double stochasticity or drop backward Amax gain below `3`. -/
+theorem underflow_sinkhorn_permanent_trap (t : Nat) :
+    ofNat K 3 < colSum (sinkhornIter (trapMat4 (K := K)) t) ⟨0, by omega⟩ := by
+  have hinv : ∀ k : Nat, ∃ c d : K, 0 < c ∧ 0 < d ∧
+      sinkhornIter (trapMat4 (K := K)) k = trappedForm4 c d := by
+    intro k
+    induction k with
+    | zero => exact ⟨1, 1, OrderedField.zero_lt_one, OrderedField.zero_lt_one, rfl⟩
+    | succ r ih =>
+      obtain ⟨c, d, hc, hd, heq⟩ := ih
+      have h4c9 : 0 < ofNat K 4 * c + ofNat K 9 :=
+        add_pos (OrderedField.mul_pos (ofNat_pos (by omega)) hc) (ofNat_pos (by omega))
+      have h3c : 0 < ofNat K 3 + c := add_pos (ofNat_pos (by omega)) hc
+      refine ⟨c / (ofNat K 4 * c + ofNat K 9), (ofNat K 3 + c) / (ofNat K 4 * c + ofNat K 9),
+              div_pos hc h4c9, div_pos h3c h4c9, ?_⟩
+      change sinkhornStep (sinkhornIter (trapMat4 (K := K)) r) = _
+      rw [heq, sinkhornStep_trappedForm4 hc hd]
+  obtain ⟨c, d, hc, _, heq⟩ := hinv t
+  rw [heq, trappedForm4_colSum_zero]
+  have h := add_lt_add_left hc (ofNat K 3)
+  rw [add_zero] at h
+  exact h
+
+end UnderflowTrap
+
+end MHCCert

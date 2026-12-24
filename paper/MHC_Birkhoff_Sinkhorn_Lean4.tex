@@ -1,0 +1,738 @@
+\documentclass[11pt,reqno]{amsart}
+
+\usepackage[margin=1in]{geometry}
+\usepackage{amsmath,amssymb,amsthm}
+\usepackage{mathtools}
+\usepackage{booktabs}
+\usepackage{array}
+\usepackage{graphicx}
+\usepackage{xcolor}
+\usepackage{hyperref}
+
+\hypersetup{
+  colorlinks=true,
+  linkcolor=blue!60!black,
+  citecolor=green!45!black,
+  urlcolor=blue!60!black,
+  pdftitle={Exact Birkhoff-Sinkhorn Contraction, Hardware Drift Counterexamples, and Zero-Iteration Projection for DeepSeek mHC},
+  pdfauthor={Ivan Besevic}
+}
+
+\expandafter\def\expandafter\UrlBreaks\expandafter{\UrlBreaks\do\_\do\/\do\-\do\.}
+\newcommand{\code}[1]{{\small\nolinkurl{#1}}}
+\newcommand{\mcode}[1]{\text{\small\nolinkurl{#1}}}
+\raggedbottom
+\emergencystretch=1.8em
+
+\newtheorem{theorem}{Theorem}[section]
+\newtheorem{proposition}[theorem]{Proposition}
+\newtheorem{lemma}[theorem]{Lemma}
+\newtheorem{corollary}[theorem]{Corollary}
+\theoremstyle{definition}
+\newtheorem{definition}[theorem]{Definition}
+\theoremstyle{remark}
+\newtheorem{remark}[theorem]{Remark}
+
+\newcommand{\Birk}{\mathcal{B}}
+\newcommand{\R}{\mathbb{R}}
+\newcommand{\Q}{\mathbb{Q}}
+\newcommand{\N}{\mathbb{N}}
+\newcommand{\1}{\mathbf{1}}
+\newcommand{\amax}{\mathrm{Amax}}
+
+\title[Exact Birkhoff--Sinkhorn Analysis of DeepSeek mHC]{%
+Exact Birkhoff--Sinkhorn Contraction, Hardware Drift Counterexamples, and Zero-Iteration Projection for DeepSeek mHC}
+
+\author{Ivan Be\v{s}evi\'{c}}
+\address{Independent Researcher}
+\email{ivan.besevic@proton.me}
+\date{December 24, 2026}
+
+\begin{document}
+
+\begin{abstract}
+DeepSeek's Manifold-Constrained Hyper-Connections (mHC, \code{arXiv:2512.24880v2}) stabilize multi-stream residual networks of width $n=4$ by projecting a $4\times 4$ residual mixing matrix $\widetilde{H}^{\mathrm{res}}$ onto the Birkhoff polytope $\Birk_4$ via $t_{\max}=20$ Sinkhorn--Knopp iterations $M^{(t)} = \mathcal{T}_r(\mathcal{T}_c(M^{(t-1)}))$ from $M^{(0)} = \exp(\widetilde{H}^{\mathrm{res}})$.
+We present a machine-checked, zero-Mathlib Lean~4.37.0 analysis of finite-iteration Sinkhorn projection, hardware rounding drift, and exact Birkhoff alternatives across an arbitrary ordered field $K$, comprising $254$ audited public theorems ($137$ domain theorems plus $117$ ordered-field and exact-rational foundation lemmas) with zero \code{sorry}, zero \code{native_decide}, and independent zero-float rational verification in Python, strict ISO~C99, and Julia.
+
+Our main results resolve both the positive and negative regimes of DeepSeek mHC:
+\begin{enumerate}
+\item \emph{Exact Birkhoff--Bushell contraction and universal ceiling:}
+Over any ordered field $K$ and dimension $n \ge 1$, exact doubly stochastic matrices are closed under multiplication and $\ell_2$-nonexpansive ($\|Mx\|_2^2 \le \|x\|_2^2$), while every row-stochastic iterate $M^{(t)}$ and every depth-$L$ product $(M^{(t)})^L$ obeys the universal ceiling $\|(M^{(t)})^L\|_1 \le n$ and $\|(M^{(t)})^L x\|_2^2 \le n \|x\|_2^2$.
+For strictly positive matrices with cross-ratio diameter bounded by $\kappa^2$, a purely algebraic Birkhoff--Bushell theorem certifies geometric contraction at rate $\bigl((\kappa-1)/(\kappa+1)\bigr)^{2t-1}$, giving backward gain $\le 1.00000001$ at $(\kappa,t)=(4,20)$ and $\le 1.0002$ at $(\kappa,t)=(8,20)$.
+\item \emph{Sharp $O(1/t)$ plateau and certified $t_{\max}=20$ counterexamples:}
+Without a uniform cross-ratio bound, contraction collapses to $O(1/t)$. On the boundary star matrix $U_n$, Sinkhorn--Knopp follows the exact closed form $\|M^{(t)}\|_1 = 1 + (n-1)/(nt+1)$ and $\|(M^{(t)})^L\|_1 = 1 + (n-1)\bigl(1-(nt/(nt+1))^L\bigr)$, reaching $28/27 \approx 1.0370$ (1-layer) and $> 2.576$ (60-layer) at $(n,t,L)=(4,20,60)$. Using division-free $2^{64}$-dyadic interval traces with universally proved soundness bridges, we further certify strictly positive $4\times 4$ matrices: $U_4(2^{-16})$ ($60$-layer gain $> 2.3334$), $B_4(2^{-18})$ ($> 3.3228$), and $B_4(2^{-20})$ ($1$-layer $> 1.076060$, $60$-layer $> 3.6952$, reaching $92.4\%$ of the universal ceiling $n=4$).
+\item \emph{Bit-exact BF16 drift and FP8/BF16 underflow traps:}
+Under exact IEEE-style BF16 round-to-nearest-even (RNE) arithmetic, even a benign symmetric circulant matrix with entries in $[1.0078, 1.1484]$ normalizes to exact row sum $1031/1024 \approx 1.006836$, amplifying $60$-layer gain above $1.5049$ in both forward and backward directions. Conversely, in FP8 E4M3FN, a logit spread $\Delta = 7$ flushes $e^{-7} < 2^{-10}$ to exact zero, creating an algebraic Sinkhorn invariant that permanently traps backward gain strictly above $3.0$ for all $t \ge 0$.
+\item \emph{Certified alternatives for $n=4$:}
+We formalize (i) \emph{BvN-24}, a zero-iteration convex combination over the $24$ permutations of $S_4$ that is unconditionally doubly stochastic, $\ell_2$-nonexpansive, and closed under arbitrary powers $L$ (scoped to $n=4$ / small $n$ where $n!$ is tractable), and (ii) \emph{branchless $3\times 3$ Cramer Dual-Newton}, a drop-in $16$-logit solver whose reduced dual Hessian satisfies an exact $24$-square identity, ensuring strict positive definiteness, positive determinant, exact Cramer inversion, and strict descent $g^\top \Delta u < 0$.
+\end{enumerate}
+On a reproducible CPU benchmark of $32{,}768$ random $4\times 4$ logit matrices ($U[-8,8]$), BvN-24 achieves median defect $0.00$ (max $4.44\times 10^{-16}$, $60$-layer max gain $1 + 2.15\times 10^{-14}$) in $2.58\,\mathrm{ms}$---$19.2\times$ faster than vectorized Sinkhorn-20 ($49.60\,\mathrm{ms}$, median $4.91\times 10^{-3}$, $60$-layer max $3.0154$)---while safeguarded Hybrid Cramer-Newton ($6+1$ steps) reduces $B_4(2^{-20})$ $60$-layer gain from $3.6952$ to $1.0000000001$.
+On an NVIDIA RTX PRO~6000 Blackwell Workstation GPU (PyTorch~2.8.0, CUDA~12.8), BvN-24 is $9.7\times$ faster in forward ($0.027\,\mathrm{ms}$ vs.\ $0.261\,\mathrm{ms}$) and $4.2\times$ faster in forward+backward ($0.310\,\mathrm{ms}$ vs.\ $1.290\,\mathrm{ms}$) than \code{torch.compile}-fused Sinkhorn-20 on $32{,}768$ FP32 matrices.
+In a controlled $3$-seed matched-learning-rate FineWeb-10B GPT pretraining benchmark at DeepSeek's exact $L=60$ sublayer depth ($75\text{M}$ parameters, $16.38\text{M}$ tokens/run), BvN-24 outperforms Sinkhorn-20 on all $3/3$ seeds ($5.9459 \pm 0.0088$ vs.\ $5.9910 \pm 0.0183$ validation loss) with $1{,}160\times$ tighter $1$-layer Birkhoff defect ($3.20\times 10^{-7}$ vs.\ $3.71\times 10^{-4}$), while Hybrid-CN6+1 matches Sinkhorn-20 ($5.9820 \pm 0.0238$) with $820\times$ tighter defect ($4.51\times 10^{-7}$) and unconstrained HC exhibits up to $4{,}460\times$ composite $60$-sublayer backward gain.
+\end{abstract}
+
+\maketitle
+
+\section{Introduction}
+\label{sec:intro}
+
+Hyper-Connections (HC)~\cite{zhu2024hc} generalize standard residual pathways by maintaining $n$ parallel residual streams mixed at each layer via a learned $n\times n$ matrix $H^{\mathrm{res}}_\ell$. While widening the residual stream increases representational capacity without enlarging the feed-forward width, unconstrained products $\prod_{\ell=1}^L H^{\mathrm{res}}_\ell$ can amplify signals exponentially across depth, with empirical backward gains exceeding $3000\times$ at $L \approx 60$ layers~\cite{deepseek2025mhc}.
+
+To restore stability, DeepSeek introduced Manifold-Constrained Hyper-Connections (mHC)~\cite{deepseek2025mhc} (\code{arXiv:2512.24880v2}), projecting the unconstrained residual logits $\widetilde{H}^{\mathrm{res}}_\ell \in \R^{n\times n}$ onto the Birkhoff polytope $\Birk_n$ of doubly stochastic matrices.
+Concretely, DeepSeek sets expansion rate $n=4$, initializes $M^{(0)} = \exp(\widetilde{H}^{\mathrm{res}}_\ell)$, and executes $t_{\max} = 20$ alternating column-then-row normalizations (Equation~(9) of~\cite{deepseek2025mhc}):
+\begin{equation}
+\label{eq:mhc-eq9}
+M^{(t)} = \mathcal{T}_r\bigl(\mathcal{T}_c(M^{(t-1)})\bigr), \qquad t = 1, \dots, t_{\max},
+\end{equation}
+where $\mathcal{T}_c$ divides each column by its column sum and $\mathcal{T}_r$ divides each row by its row sum. Because exact doubly stochastic matrices satisfy $\|M\|_\infty = \|M\|_1 = 1$, $\|M\|_2 \le 1$, and closure under matrix products, exact projection guarantees unit forward and backward $\amax$ gains at arbitrary depth.
+
+However, actual implementations deviate from the idealized Birkhoff manifold in two fundamental ways:
+\begin{itemize}
+\item \emph{Finite truncation at $t_{\max} = 20$:} Because the last operator in~\eqref{eq:mhc-eq9} is $\mathcal{T}_r$, $M^{(20)}$ is always row-stochastic (forward $\amax$ gain $\|M^{(20)}\|_\infty = 1$), but its column sums need not equal $1$. Backward $\amax$ gain $\|(M^{(20)})^L\|_1$ can therefore drift far above $1$ across $L=60$ sublayers.
+\item \emph{Low-precision arithmetic:} Even for large $t$ or well-conditioned matrices, BF16 round-to-nearest-even (RNE) quantization can violate the unit row-sum invariant at every layer, while exponential underflow in FP8 E4M3FN or BF16 can zero out off-diagonal entries and destroy total support permanently.
+\end{itemize}
+
+\subsection{Contributions and Scope}
+This work provides a complete, unconditional mathematical characterization of both regimes, formalized in pure Lean~4.37.0 without Mathlib and cross-verified by three independent exact-rational checkers:
+
+\begin{enumerate}
+\item \textbf{Ordered-field Birkhoff geometry and universal ceiling (Section~\ref{sec:birkhoff}):}
+Over any ordered field $K$ and any $n \ge 1$, we formalize closure of $\Birk_n$ under products and powers, weighted Cauchy--Schwarz, the Schur test $\|Mx\|_2^2 \le RC \|x\|_2^2$, $\ell_2$-nonexpansiveness of $\Birk_n$, and the sharp universal ceiling: for \emph{every} row-stochastic matrix $M$ and \emph{every} depth $L \ge 0$, $\|M^L\|_1 \le n$ and $\|M^L x\|_2^2 \le n \|x\|_2^2$. This rigorously explains why truncated Sinkhorn never explodes to $3000\times$ like unconstrained HC, yet can still approach the full $n=4$ ceiling.
+
+\item \textbf{Exact algebraic Birkhoff--Bushell contraction (Section~\ref{sec:contraction}):}
+Without logarithms or Hilbert-metric transcendental functions, we prove the exact cross-ratio invariance of~\eqref{eq:mhc-eq9} and a purely rational Birkhoff--Bushell contraction theorem via the M\"obius map $\phi(s) = (s-1)/(s+1)$. For any strictly positive $M \in K^{n\times n}$ with cross-ratio bound $\kappa^2$, all column sums of $M^{(t)}$ lie below $\bigl((1+\eta)/(1-\eta)\bigr)^2$ where $\eta = \bigl((\kappa-1)/(\kappa+1)\bigr)^{2t-1}$, certifying $\|M^{(20)}\|_1 \le 1.00000001$ for $\kappa=4$ and $\le 1.0002$ for $\kappa=8$.
+
+\item \textbf{Exact $O(1/t)$ lower bound and strictly positive $t_{\max}=20$ counterexamples (Section~\ref{sec:counterexamples}):}
+For the degenerate boundary star matrix $U_n$, we prove the exact closed-form trajectory $\|M^{(t)}\|_1 = 1 + \frac{n-1}{nt+1}$ and $L$-layer gain $1 + (n-1)\bigl(1-(nt/(nt+1))^L\bigr)$, matching $28/27$ and $>2.576$ at $(n,t,L)=(4,20,60)$. To prove that this plateau is \emph{not} a zero-entry artifact, we construct division-free $2^{64}$-dyadic interval enclosure checkers with universally proved Lean soundness theorems and certify three strictly positive $4\times 4$ witnesses: $U_4(2^{-16})$, $B_4(2^{-18})$, and $B_4(2^{-20})$, the last attaining $60$-layer gain $> 3.6952$ ($92.4\%$ of the universal $n=4$ ceiling) from strictly positive entries with logit spread $\Delta = 20\ln 2 \approx 13.86$.
+
+\item \textbf{Bit-exact BF16 drift and FP8/BF16 underflow traps (Section~\ref{sec:hardware}):}
+We formalize bit-level BF16 RNE normalization on a benign symmetric circulant matrix with entries $\{129/128, 147/128\}$ (condition ratio $1.14$), proving exact row sum $1031/1024$ and $60$-layer amplification $> 1.5049$ in both forward and backward passes. We further prove exact rational underflow thresholds for FP8 E4M3FN ($\Delta=7$, $e^{-7} < 2^{-10}$) and BF16 ($\Delta=89$, $e^{-89} < 2^{-128}$), and prove that once the $9$ off-diagonal entries underflow to zero, Sinkhorn--Knopp is permanently trapped at $\|M^{(t)}\|_1 > 3$ for \emph{all} $t \ge 0$.
+
+\item \textbf{Certified alternatives: BvN-24 and $3\times 3$ Cramer Dual-Newton (Section~\ref{sec:alternatives}):}
+For $n=4$, BvN-24 replaces the $20$-step iterative loop with a single softmax over $S_4$ ($24$ permutations), proven unconditionally doubly stochastic and $\ell_2$-nonexpansive in $0$ iterations. For drop-in $16$-logit compatibility (and larger $n$), we formalize the exact $3\times 3$ reduced dual Hessian of Sinkhorn's convex dual, prove its $24$-square positive-definite decomposition, prove strict positivity of $\det(H+\lambda I)$, and prove exact Cramer inversion and strict descent $g^\top \Delta u < 0$.
+\end{enumerate}
+
+\noindent\textbf{Explicit scope boundaries.}
+We report our Lean theorem count transparently: the repository contains $254$ audited public theorems, comprising $137$ domain theorems across five modules and $117$ zero-Mathlib ordered-field/rational foundation theorems in \code{OrderedField.lean}.
+BvN-24 is specifically targeted at DeepSeek's $n=4$ setting (and small $n$ where $n!$ is tractable), changing the mixing head output from $16$ to $24$ logits ($+0.99\%$ total parameters in our $75\text{M}$ GPT benchmark); safeguarded Cramer Dual-Newton preserves the exact $16$-logit interface.
+Finally, our GPU language-modeling evaluation (Section~\ref{sec:experiments}) is a controlled short-horizon benchmark ($500$ steps, $16.38\text{M}$ tokens/run across $3$ seeds at matched learning rate and step-$0$ mixing matrix) rather than a multi-billion-token frontier pretraining run; we report all five baselines---including unconstrained HC and $1$-stream ResNet---without omission.
+
+\section{Preliminaries and Birkhoff Polytope Geometry}
+\label{sec:birkhoff}
+
+Throughout our Lean formalization, scalars belong to an arbitrary linearly ordered field $K$ endowed with $(+, \cdot, 0, 1, \le, <)$ via the typeclass \texttt{OrderedField}~$K$ (inhabited non-vacuously by \texttt{QField : OrderedField QRat}). Working over an arbitrary ordered field avoids floating-point approximation and ensures that every theorem holds identically over $\Q$ and $\R$.
+
+\begin{definition}[Stochastic Matrices and Norms]
+Let $M \in K^{n\times n}$. Define row sums $r_i(M) = \sum_{j=0}^{n-1} M_{ij}$ and column sums $c_j(M) = \sum_{i=0}^{n-1} M_{ij}$.
+\begin{itemize}
+\item $M$ is \emph{nonnegative} (\code{NonnegMat}) if $M_{ij} \ge 0$ for all $i,j$, and \emph{strictly positive} (\code{PosMat}) if $M_{ij} > 0$ for all $i,j$.
+\item $M$ is \emph{row-stochastic} (\code{RowStochastic}) if $M \ge 0$ and $r_i(M) = 1$ for all $i$; \emph{column-stochastic} (\code{ColStochastic}) if $M \ge 0$ and $c_j(M) = 1$ for all $j$; and \emph{doubly stochastic} (\code{DoublyStochastic}, $M \in \Birk_n$) if both hold.
+\item Following~\cite{deepseek2025mhc}, for nonnegative $M$, the forward $\amax$ gain is $\|M\|_\infty = \max_i r_i(M)$ and the backward $\amax$ gain is $\|M\|_1 = \max_j c_j(M)$.
+\end{itemize}
+\end{definition}
+
+For any $M \in K^{n\times n}$ and $x \in K^n$, let $\|x\|_2^2 = \sum_{i=0}^{n-1} x_i^2$. Our module \code{BirkhoffNorms.lean} ($44$ public theorems) proves the following foundational stability and ceiling properties without Mathlib.
+
+\begin{theorem}[Birkhoff Closure, Schur Test, and Universal Ceiling]
+\label{thm:birkhoff-core}
+Let $K$ be an ordered field and $n \ge 1$.
+\begin{enumerate}
+\item \emph{Closure:} Row-stochastic, column-stochastic, and doubly stochastic matrices are each closed under matrix multiplication and nonnegative integer powers $M^L$ (\code{rowStochastic_pow_closed}, \code{birkhoff_pow_closed}).
+\item \emph{Schur test and $\ell_2$-nonexpansiveness:} If $M \ge 0$ satisfies $r_i(M) \le R$ for all $i$ (with $R \ge 0$) and $c_j(M) \le C$ for all $j$, then for every $x \in K^n$,
+\begin{equation}
+\label{eq:schur}
+\|Mx\|_2^2 \le R\,C\,\|x\|_2^2
+\qquad (\mcode{schur_test_l2_bound}).
+\end{equation}
+In particular, every $M \in \Birk_n$ satisfies $\|Mx\|_2^2 \le \|x\|_2^2$ (\code{birkhoff_l2_nonexpansive}), and any row-stochastic iterate with $c_j(M) \le 1+\delta$ satisfies $\|Mx\|_2^2 \le (1+\delta)\|x\|_2^2$ (\code{finite_sinkhorn_l2_bound}).
+\item \emph{Universal $n$-ceiling:} For \emph{every} row-stochastic $M \in K^{n\times n}$, every depth $L \ge 0$, every column $j$, and every $x \in K^n$,
+\begin{align}
+\label{eq:universal-ceiling}
+c_j(M^L) &\le n && (\mcode{rowStochastic_pow_n_ceiling}), \\
+\|M^L x\|_2^2 &\le n \|x\|_2^2 && (\mcode{rowStochastic_pow_l2_n_ceiling}).
+\end{align}
+\end{enumerate}
+\end{theorem}
+
+\begin{proof}[Proof outline]
+Part~(1) follows from the bilinear identities $r_i(AB) = \sum_k A_{ik} r_k(B)$ and $c_j(AB) = \sum_k c_k(A) B_{kj}$.
+For~(2), weighted Cauchy--Schwarz (\code{weighted_cauchy_schwarz}, proved via $2ab \le a^2 + b^2$ summed over all pairs $(j,k)$) yields $(Mx)_i^2 = (\sum_j M_{ij} x_j)^2 \le r_i(M) \sum_j M_{ij} x_j^2 \le R \sum_j M_{ij} x_j^2$; summing over $i$ and swapping finite sums gives~\eqref{eq:schur}.
+For~(3), $M^L$ is row-stochastic by~(1), so every entry $(M^L)_{ij} \le r_i(M^L) = 1$, whence $c_j(M^L) = \sum_{i=0}^{n-1} (M^L)_{ij} \le n$; applying~\eqref{eq:schur} with $R=1, C=n$ gives the $\ell_2$ bound.
+\end{proof}
+
+Over $K = \R$, equation~\eqref{eq:schur} is equivalent to the classical spectral bound $\|M\|_2 \le \sqrt{RC}$, so $M \in \Birk_n \implies \|M\|_2 \le 1$ and $\|M^L\|_2 \le \sqrt{n}$ for every row-stochastic $M$. Crucially,~\eqref{eq:universal-ceiling} frames our later counterexamples honestly: because~\eqref{eq:mhc-eq9} ends with $\mathcal{T}_r$, truncated Sinkhorn--Knopp can \emph{never} produce the $3000\times$ blowup of unconstrained HC, because $n=4$ is an absolute ceiling. The relevant mathematical question is therefore how close $t_{\max}=20$ gets to $n=4$ in $L=60$ layers.
+
+\section{Pure-Algebraic Birkhoff--Bushell Contraction}
+\label{sec:contraction}
+
+Classical analyses of Sinkhorn--Knopp convergence~\cite{sinkhorn1964,birkhoff1957,bushell1973,franklin1989,knight2008} express contraction in terms of Hilbert's projective metric $d_H(x,y) = \ln\bigl(\max_{i,j} \frac{x_i y_j}{x_j y_i}\bigr)$, which requires logarithms and square roots. We show that the entire contraction theory admits a completely elementary, exact rational formulation over any ordered field $K$, formalized in \code{SinkhornExact.lean} ($62$ public theorems).
+
+\begin{definition}[Cross-Ratio Bound and M\"obius Contraction]
+A strictly positive matrix $M \in K^{n\times n}$ satisfies the \emph{cross-ratio bound} $\kappa \ge 1$ (\code{HasCrossRatioBound}~$M\,\kappa$) if
+\begin{equation}
+\label{eq:cross-ratio}
+M_{i_1 j_1} M_{i_2 j_2} \le \kappa^2\, M_{i_1 j_2} M_{i_2 j_1} \qquad \text{for all } i_1, i_2, j_1, j_2 \in \{0,\dots,n-1\}.
+\end{equation}
+For $s \ge 1$, define the rational Cayley--M\"obius transform $\phi(s) = \frac{s-1}{s+1} \in [0,1)$ and the Birkhoff--Bushell step
+\[
+\mu(\kappa, s) = \frac{\kappa s + 1}{s + \kappa}.
+\]
+\end{definition}
+
+When $M^{(0)} = \exp(\widetilde{H})$ with logit spread $\Delta = \max \widetilde{H} - \min \widetilde{H}$, every $2\times 2$ cross-ratio satisfies $M_{i_1 j_1} M_{i_2 j_2} / (M_{i_1 j_2} M_{i_2 j_1}) \le e^{2\Delta}$, so~\eqref{eq:cross-ratio} holds with $\kappa = e^\Delta$ (or any tighter cross-ratio bound).
+
+\begin{lemma}[Exact Weighted Ratio Contraction]
+\label{lem:bb-algebraic}
+Let $M \in K^{n\times n}$ be strictly positive with cross-ratio bound $\kappa \ge 1$.
+\begin{enumerate}
+\item \emph{Cross-ratio invariance:} Both $\mathcal{T}_c(M)$ and $\mathcal{T}_r(M)$ preserve every $2\times 2$ cross-ratio identically (\code{sinkhornStep_cross_ratio_invariant}), and therefore preserve \code{HasCrossRatioBound} across all iterations $t \ge 0$.
+\item \emph{Exact Birkhoff--Bushell inequality:} For any $s \ge 1$ and positive weights $w_0,\dots,w_{n-1} \in K$ satisfying $w_a \le s^2 w_b$ for all $a,b$, every pair of rows $(i_1, i_2)$ satisfies the exact ratio contraction \code{birkhoff_weighted_ratio_bound} with factor $\mu(\kappa,s)^2$, and $\phi(\mu(\kappa,s)) = \phi(\kappa)\,\phi(s)$ (\code{phiRatio_mobiusStep}).
+\end{enumerate}
+\end{lemma}
+
+\begin{proof}[Proof sketch]
+The core algebraic step (\code{birkhoff_bushell_exact_ineq}) avoids all transcendental functions and even subtraction: given $a, b, c, d > 0$ with $ad \le \kappa^2 bc$ and $0 < w_{\min} \le w_j \le s^2 w_{\min}$, normalizing by the minimal ratio $m = \min_j (M_{i_1 j} / M_{i_2 j})$ reduces the ratio of weighted sums to a linear-fractional function $\frac{\kappa^2 m + r}{1 + r}$ that is monotonic in $r$ (\code{linFrac_mono}), bounding the square-root ratio by $\mu(\kappa,s) = (\kappa s + 1)/(s + \kappa)$. Finally, direct rational simplification gives
+\[
+\phi(\mu(\kappa, s)) = \frac{\frac{\kappa s + 1}{s + \kappa} - 1}{\frac{\kappa s + 1}{s + \kappa} + 1}
+= \frac{(\kappa-1)(s-1)}{(\kappa+1)(s+1)} = \phi(\kappa)\,\phi(s).
+\]
+\end{proof}
+
+Each full Sinkhorn step $\mathcal{T}_r \circ \mathcal{T}_c$ applies Lemma~\ref{lem:bb-algebraic} twice (once across rows in $\mathcal{T}_c$, once across columns in $\mathcal{T}_r$), starting after the initial $\mathcal{T}_c$ whose row-sum ratio is bounded by $\kappa^2$. Induction on $t$ yields the exact finite-horizon contraction theorem.
+
+\begin{theorem}[Exact Finite-Horizon Birkhoff--Bushell Contraction]
+\label{thm:bb-main}
+Let $M \in K^{n\times n}$ ($n \ge 1$) be strictly positive with cross-ratio bound $\kappa \ge 1$. For every iteration $t \ge 1$, let
+\[
+\eta(\kappa, t) = \left(\frac{\kappa - 1}{\kappa + 1}\right)^{2t - 1} \in [0, 1).
+\]
+Then the iterate $M^{(t)} = (\mathcal{T}_r \circ \mathcal{T}_c)^t(M)$ is row-stochastic and every column sum satisfies
+\begin{equation}
+\label{eq:bb-col-bound}
+c_j(M^{(t)}) \le \left(\frac{1 + \eta(\kappa,t)}{1 - \eta(\kappa,t)}\right)^2
+\qquad (\mcode{sinkhornIter_birkhoff_bushell_exact}).
+\end{equation}
+In particular, for DeepSeek's width $n = 4$ and budget $t_{\max} = 20$ ($2t-1 = 39$):
+\begin{align}
+\kappa = 4 &\implies c_j(M^{(20)}) \le \frac{100{,}000{,}001}{100{,}000{,}000} = 1.00000001
+&& (\mcode{birkhoff_bushell_certified_k4_t20}), \\
+\kappa = 8 &\implies c_j(M^{(20)}) \le \frac{10{,}002}{10{,}000} = 1.0002
+&& (\mcode{birkhoff_bushell_certified_k8_t20}).
+\end{align}
+\end{theorem}
+
+\begin{remark}
+Theorem~\ref{thm:bb-main} certifies that in the \emph{benign} well-conditioned regime ($\kappa \le 8$, e.g.\ logit spread $\Delta \le \ln 8 \approx 2.08$), DeepSeek's $t_{\max} = 20$ iterations converge exponentially to machine precision (see Figure~\ref{fig:contraction}, left). Note that~\eqref{eq:bb-col-bound} gives the square of the Cayley inverse because $\mathcal{T}_r$ contracts the \emph{squared} parameter $s^2 = \max_{j,k} c_j/c_k$ and \code{rowStochastic_colSum_le_of_ratio} converts $\max_{j,k} c_j/c_k \le R$ into $c_j \le R$ using $\sum_k c_k = n$.
+\end{remark}
+
+\section{Sharp \texorpdfstring{$O(1/t)$}{O(1/t)} Lower Bound and Strictly Positive Counterexamples}
+\label{sec:counterexamples}
+
+Theorem~\ref{thm:bb-main} requires a modest cross-ratio bound $\kappa$. During transformer training, however, learned residual logits $\widetilde{H}^{\mathrm{res}}_\ell$ can easily span $\Delta \in [8, 16]$, pushing $\kappa = e^\Delta$ to $10^3\text{--}10^7$ where $\phi(\kappa)^{39} \approx 1 - 78/\kappa \approx 1$. In this near-boundary regime, exponential contraction disappears and Sinkhorn--Knopp slows to a sharp $O(1/t)$ plateau.
+
+\subsection{Exact Closed-Form \texorpdfstring{$O(1/t)$}{O(1/t)} Trajectory on the Star Matrix \texorpdfstring{$U_n$}{U\_n}}
+Consider the $n\times n$ boundary star matrix $U_n$ with ones on the diagonal and first column and zeros elsewhere:
+\[
+(U_n)_{ij} = \begin{cases} 1 & \text{if } i = j \text{ or } j = 0, \\ 0 & \text{otherwise.} \end{cases}
+\]
+Although $U_n$ has total support (it lies in the closure of the strictly positive cone and converges to $I_n \in \Birk_n$ as $t \to \infty$), its Sinkhorn--Knopp trajectory admits an elementary exact solution valid for every $n \ge 2$ and every $t \ge 1$.
+
+\begin{definition}[Star Parameter Family]
+For $a \in K$, define $\mathrm{Star}_n(a) \in K^{n\times n}$ by $\mathrm{Star}_n(a)_{0,0} = 1$, $\mathrm{Star}_n(a)_{i,0} = 1 - a$ and $\mathrm{Star}_n(a)_{i,i} = a$ for $i \ge 1$, and $0$ elsewhere.
+\end{definition}
+
+\begin{theorem}[Exact $O(1/t)$ Star Trajectory and $L$-Layer Gain]
+\label{thm:star-exact}
+Let $K$ be any ordered field and $n \ge 2$.
+\begin{enumerate}
+\item \emph{Exact trajectory:} For every $t \ge 1$, the $t$-th Sinkhorn--Knopp iterate~\eqref{eq:mhc-eq9} starting from $U_n$ satisfies
+\begin{equation}
+\label{eq:star-iter}
+M^{(t)} = \mathrm{Star}_n\!\left(\frac{nt}{nt+1}\right)
+\qquad (\mcode{sinkhornIter_starInit_exact}).
+\end{equation}
+\item \emph{Exact single-layer and $L$-layer backward gain:} Because $\mathrm{Star}_n(a)\,\mathrm{Star}_n(b) = \mathrm{Star}_n(ab)$, we have $(M^{(t)})^L = \mathrm{Star}_n\!\bigl((nt/(nt+1))^L\bigr)$, and column~$0$ achieves
+\begin{align}
+c_0(M^{(t)}) &= 1 + \frac{n-1}{nt + 1} && (\mcode{starInit_colSum_exact}), \\
+c_0\bigl((M^{(t)})^L\bigr) &= 1 + (n-1)\!\left(1 - \left(\frac{nt}{nt+1}\right)^L\right) && (\mcode{starInit_pow_colSum_exact}).
+\end{align}
+\item \emph{DeepSeek specialization $(n=4, t=20, L=60)$:}
+\begin{equation}
+c_0(M^{(20)}) = \frac{28}{27} \approx 1.037037, \qquad
+c_0\bigl((M^{(20)})^{60}\bigr) > \frac{2576}{1000} = 2.576
+\end{equation}
+(\code{deepseek_star_t20_exact}).
+\end{enumerate}
+\end{theorem}
+
+\begin{proof}
+We verify directly that $\mathcal{T}_c(\mathrm{Star}_n(a))$ scales column~$0$ by $1 + (n-1)(1-a)$ and columns $j \ge 1$ by $a$, giving row~$0$ entry $(1 + (n-1)(1-a))^{-1}$ and rows $i \ge 1$ entries $(1-a)/(1+(n-1)(1-a))$ and $1$. Row-normalizing yields $\mathrm{Star}_n(a')$ with
+\[
+a' = \frac{1}{1 + \frac{1-a}{1 + (n-1)(1-a)}} = \frac{1 + (n-1)(1-a)}{1 + n(1-a)}.
+\]
+Setting $a = \frac{nt}{nt+1}$ gives $1 - a = \frac{1}{nt+1}$ and $a' = \frac{n(t+1)}{n(t+1)+1}$. The base case $t=1$ from $U_n$ gives $a_1 = n/(n+1)$ (\code{sinkhornStep_starInit}).
+For $(n,t,L)=(4,20,60)$, $c_0(M^{(20)}) = 1 + 3/81 = 28/27$, and $c_0((M^{(20)})^{60}) = 4 - 3(80/81)^{60} \approx 2.5763 > 2576/1000$.
+\end{proof}
+
+\subsection{Strictly Positive Certified Counterexamples via \texorpdfstring{$2^{64}$}{2\^{}64}-Dyadic Interval Traces}
+A referee might object that $U_n$ contains exact zeros and therefore does not belong to the image of $\exp(\widetilde{H}^{\mathrm{res}})$ in exact real arithmetic. To eliminate this objection completely, we construct strictly positive perturbations of both the star matrix $U_4(\varepsilon)$ and the lower-bidiagonal matrix $B_4(\varepsilon)$:
+\[
+U_4(\varepsilon) =
+\begin{pmatrix}
+1 & \varepsilon & \varepsilon & \varepsilon \\
+1 & 1 & \varepsilon & \varepsilon \\
+1 & \varepsilon & 1 & \varepsilon \\
+1 & \varepsilon & \varepsilon & 1
+\end{pmatrix},
+\qquad
+B_4(\varepsilon) =
+\begin{pmatrix}
+1 & \varepsilon & \varepsilon & \varepsilon \\
+1 & 1 & \varepsilon & \varepsilon \\
+\varepsilon & 1 & 1 & \varepsilon \\
+\varepsilon & \varepsilon & 1 & 1
+\end{pmatrix},
+\]
+where $\varepsilon = 2^{-k} > 0$, corresponding to finite real logits $\widetilde{H}_{ij} \in \{0, -k \ln 2\}$ of spread $\Delta = k \ln 2$.
+
+Evaluating $20$ rational Sinkhorn steps followed by a $60$-th matrix power symbolically causes exponential bit-length growth ($> 10^6$ bits). Instead, we design a \emph{division-free $2^{64}$-dyadic interval trace checker} in \code{SinkhornExact.lean}:
+\begin{itemize}
+\item Every matrix entry is enclosed in a dyadic interval $[A^{\mathrm{lo}}_{ij}/2^{64},\, A^{\mathrm{hi}}_{ij}/2^{64}]$ with natural-number numerators $A^{\mathrm{lo}}_{ij}, A^{\mathrm{hi}}_{ij} \in \N$.
+\item Because $x \mapsto \frac{x}{x + s}$ is increasing in $x$ and decreasing in $s$ for $x, s \ge 0$, $x+s > 0$ (\code{monotone_quot_enclosure}), a single step of $\mathcal{T}_r$ or $\mathcal{T}_c$ is certified purely by cross-multiplied integer inequalities without any division:
+\[
+B^{\mathrm{lo}}_{ij}\bigl(A^{\mathrm{lo}}_{ij} + S^{\mathrm{hi}}_{i,j}\bigr) \le 2^{64} A^{\mathrm{lo}}_{ij},
+\qquad
+2^{64} A^{\mathrm{hi}}_{ij} \le B^{\mathrm{hi}}_{ij}\bigl(A^{\mathrm{hi}}_{ij} + S^{\mathrm{lo}}_{i,j}\bigr),
+\]
+where $S^{\mathrm{lo}}_{i,j}, S^{\mathrm{hi}}_{i,j}$ sum the three remaining entries in row $i$ (or column $j$).
+\item Universally quantified soundness theorems (\code{ivRowNormCheck_sound}, \code{ivColNormCheck_sound}, \code{ivSinkhornTraceValid_sound}, \code{ivMatPow60Check_sound}, and \code{ivPairCheckCol0Gt_sound}) prove over any ordered field $K$ that if the executable boolean trace checker returns \code{true}, then the \emph{exact} Sinkhorn iterate $M^{(20)}$ and its exact $60$-th power $(M^{(20)})^{60}$ lie inside the certified boxes and exceed the stated rational lower bounds.
+\end{itemize}
+
+Executing the kernel-checked trace certificates in \code{WitnessTables.lean} (using pure \texttt{by decide}, zero \code{native_decide}) establishes our main positive-matrix counterexample theorem.
+
+\begin{theorem}[Certified Strictly Positive $t_{\max}=20$ Counterexamples]
+\label{thm:pos-witnesses}
+Over any ordered field $K$, the three strictly positive matrices $U_4(2^{-16})$, $B_4(2^{-18})$, and $B_4(2^{-20})$ satisfy \code{PosMat} and obey the exact lower bounds under DeepSeek's $t_{\max}=20$ iteration~\eqref{eq:mhc-eq9}:
+\begin{center}
+\small
+\renewcommand{\arraystretch}{1.15}
+\begin{tabular}{@{}lcccc@{}}
+\toprule
+Witness matrix & Logit spread $\Delta$ & $1$-layer $c_0(M^{(20)})$ & $60$-layer $c_0((M^{(20)})^{60})$ & Lean theorem \\
+\midrule
+$U_4(2^{-16})$ & $16\ln 2 \approx 11.09$ & $> 1.034635$ & $> 2.3334$ & \code{u4Pos16_certified} \\
+$B_4(2^{-18})$ & $18\ln 2 \approx 12.48$ & $> 1.072893$ & $> 3.3228$ & \code{b4Pos18_certified} \\
+$B_4(2^{-20})$ & $20\ln 2 \approx 13.86$ & $> 1.076060$ & $> 3.6952$ & \code{b4Pos20_certified} \\
+\bottomrule
+\end{tabular}
+\end{center}
+\end{theorem}
+
+Figure~\ref{fig:contraction} contrasts the exponential Birkhoff--Bushell contraction (Theorem~\ref{thm:bb-main}) against the $O(1/t)$ plateau (Theorems~\ref{thm:star-exact} and~\ref{thm:pos-witnesses}). Remarkably, $B_4(2^{-20})$ has strictly positive entries (all $> 9.5 \times 10^{-7}$, well inside standard FP32 and BF16 normal ranges) yet reaches $3.6952\times$ backward gain at $L=60$---$92.4\%$ of the theoretical ceiling $n=4$.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\textwidth]{figures/fig1_birkhoff_contraction.pdf}
+\caption{\textbf{Exponential contraction vs.\ $O(1/t)$ plateau.}
+\emph{Left:} Exact Birkhoff--Bushell upper bounds ($\kappa=4,8$, Theorem~\ref{thm:bb-main}) contract geometrically to $< 10^{-8}$ and $< 2\times 10^{-4}$ at $t_{\max}=20$, whereas the exact star trajectory $U_4$ (Theorem~\ref{thm:star-exact}) and strictly positive witnesses $U_4(2^{-16}), B_4(2^{-20})$ (Theorem~\ref{thm:pos-witnesses}) stall on an $O(1/t)$ plateau.
+\emph{Right:} Accumulated $60$-layer backward gain $\|(M^{(t)})^{60}\|_1$, with $B_4(2^{-20})$ certified strictly above $3.6952$ ($92.4\%$ of the universal ceiling $n=4$) at $t_{\max}=20$.}
+\label{fig:contraction}
+\end{figure}
+
+\section{Bit-Exact BF16 Rounding Drift and FP8/BF16 Underflow Traps}
+\label{sec:hardware}
+
+Beyond truncation at $t_{\max}=20$, real LLM kernels often accumulate or normalize residual mixing matrices in low precision (BF16 or FP8). Our module \code{HardwarePrecision.lean} ($17$ public theorems) proves two distinct hardware failure modes with bit-exact arithmetic.
+
+\subsection{Benign BF16 Row-Normalization Drift}
+A positive BF16 encoding $u \in \N$ with $\texttt{0x0080} \le u < \texttt{0x7f80}$ represents the exact dyadic rational
+\[
+\mathrm{val}_{\mathrm{bf16}}(u) = (128 + (u \bmod 128)) \cdot 2^{\lfloor u / 128 \rfloor - 134}.
+\]
+We formalize the exact IEEE-754 round-to-nearest-even (RNE) rounding predicate \code{IsBF16PosRNE} via the strict midpoint inequalities between $\mathrm{val}_{\mathrm{bf16}}(u)$ and its adjacent BF16 codepoints $u-1$ and $u+1$.
+
+\begin{theorem}[Bit-Exact Benign BF16 Drift]
+\label{thm:bf16-drift}
+Consider the symmetric circulant $4\times 4$ matrix whose every row is a permutation of the four benign BF16 values
+\[
+[\texttt{0x3f81},\; \texttt{0x3f93},\; \texttt{0x3f93},\; \texttt{0x3f93}]
+= \left[\frac{129}{128},\; \frac{147}{128},\; \frac{147}{128},\; \frac{147}{128}\right] \approx [1.0078, 1.1484, 1.1484, 1.1484],
+\]
+whose entry ratio is only $147/129 \approx 1.1395$ (logit spread $\Delta \approx 0.13$).
+Under exact BF16 RNE arithmetic:
+\begin{enumerate}
+\item The row sum rounds to \code{0x408e} $= 71/16 = 4.4375$ (\code{bf16_witness_sum_rne}), even though the exact sum is $570/128 = 4.453125$.
+\item Dividing each entry by $71/16$ and rounding to BF16 RNE yields the symmetric circulant matrix $H_{\mathrm{bf16}}$ (\code{bf16_witness_quotients_rne}) whose every row is a permutation of
+\[
+[\texttt{0x3e69},\; \texttt{0x3e85},\; \texttt{0x3e85},\; \texttt{0x3e85}]
+= \left[\frac{233}{1024},\; \frac{133}{512},\; \frac{133}{512},\; \frac{133}{512}\right].
+\]
+\item Every row sum and every column sum of $H_{\mathrm{bf16}}$ equals
+\[
+\frac{233}{1024} + 3 \cdot \frac{133}{512} = \frac{1031}{1024} \approx 1.0068359375
+\qquad (\mcode{bf16_benign_row_norm_sum_eq}),
+\]
+and composing $60$ identical layers amplifies both forward and backward $\amax$ gains strictly above $1.5049$:
+\[
+\left(\frac{1031}{1024}\right)^{60} > \frac{15049}{10000} = 1.5049
+\qquad (\mcode{bf16_benign_60layer_amplification}).
+\]
+\end{enumerate}
+\end{theorem}
+
+Theorem~\ref{thm:bf16-drift} proves mathematically why DeepSeek's engineering choice to execute Sinkhorn normalization in FP32~\cite{deepseek2025mhc} is essential: even on a completely benign, symmetric, well-conditioned matrix (condition ratio $1.14$), BF16 RNE row normalization breaks the doubly stochastic invariant by $+7/1024$ per layer, compounding to $> 1.5049\times$ over $60$ layers (Figure~\ref{fig:hardware}, left).
+
+\subsection{FP8 E4M3FN and BF16 Exponential Underflow Traps}
+Even if normalization itself is performed in exact arithmetic, storing $M^{(0)} = \exp(\widetilde{H} - \max \widetilde{H})$ in FP8 E4M3FN (or BF16 with flush-to-zero / extreme logits) can silently zero out small positive entries and break Sinkhorn--Knopp forever.
+
+\begin{theorem}[Exact Underflow Thresholds and Permanent Sinkhorn Trap]
+\label{thm:underflow-trap}
+Let $K$ be any ordered field.
+\begin{enumerate}
+\item \emph{FP8 E4M3FN threshold at $\Delta = 7$:} The smallest positive FP8 E4M3FN subnormal (\code{0x01}) equals $1/512$ (\code{fp8_e4m3fn_min_pos_eq}), so its RNE zero-flush threshold is $1/1024$. The degree-$12$ Taylor partial sum of $e^7$ satisfies
+\[
+\sum_{k=0}^{12} \frac{7^k}{k!} = \frac{14{,}603{,}038{,}643}{13{,}685{,}760} > 1024
+\qquad (\mcode{fp8_e4m3fn_delta7_underflow}).
+\]
+Since $e^7 > \sum_{k=0}^{12} 7^k/k!$, we have $e^{-7} < 1/1024$, so FP8 E4M3FN flushes $\exp(-7)$ to exact $0$.
+\item \emph{BF16 threshold at $\Delta = 89$:} Using the rational lower bound $e > 163/60 = 2.7166\ldots$,
+\[
+\left(\frac{163}{60}\right)^{89} > 2^{128}
+\qquad (\mcode{bf16_delta89_underflow}),
+\]
+hence $e^{-89} < 2^{-128}$, strictly below the BF16 normal minimum $2^{-126}$ (and half-ULP of the normal range).
+\item \emph{Permanent Sinkhorn trap:} Consider the $4\times 4$ logit matrix with rows $0,1,2$ equal to $[0, -\Delta, -\Delta, -\Delta]$ and row $3$ equal to $[0, 0, 0, 0]$. Once the $9$ entries $e^{-\Delta}$ underflow to $0$, the initial matrix becomes
+\[
+T_0 = \begin{pmatrix}
+1 & 0 & 0 & 0 \\
+1 & 0 & 0 & 0 \\
+1 & 0 & 0 & 0 \\
+1 & 1 & 1 & 1
+\end{pmatrix}.
+\]
+Define the two-parameter family $\mathrm{Trap}(c,d)$ with rows $0,1,2$ equal to $[1,0,0,0]$ and row $3$ equal to $[c, d, d, d]$. For all $c, d > 0$,
+\[
+\mathcal{T}_r(\mathcal{T}_c(\mathrm{Trap}(c,d))) = \mathrm{Trap}\!\left(\frac{c}{4c+9},\; \frac{3+c}{4c+9}\right)
+\qquad (\mcode{sinkhornStep_trappedForm4}),
+\]
+with $T_1 = \mathrm{Trap}(1/13, 4/13)$ (\code{sinkhornStep_trapMat4}). Consequently, for \emph{every} iteration $t \ge 0$,
+\begin{equation}
+\label{eq:permanent-trap}
+c_0\bigl(\mathrm{sinkhornIter}(T_0, t)\bigr) > 3
+\qquad (\mcode{underflow_sinkhorn_permanent_trap}).
+\end{equation}
+\end{enumerate}
+\end{theorem}
+
+As shown in Figure~\ref{fig:hardware} (right), on the exact same $\Delta = 7$ logit matrix, FP64 converges cleanly to $\|M^{(t)}\|_1 = 1.0$ in $6$ iterations, whereas FP8 E4M3FN flushes all $9$ off-diagonal entries to $0$ and remains permanently trapped above $3.0$ for all $t \ge 0$.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\textwidth]{figures/fig3_bf16_fp8_hardware_drift.pdf}
+\caption{\textbf{Bit-exact hardware failure modes.}
+\emph{Left:} Benign symmetric circulant BF16 RNE row normalization ($[129/128, 147/128, 147/128, 147/128]$) produces exact row/column sum $1031/1024$ and $60$-layer amplification $1.5050$ (Theorem~\ref{thm:bf16-drift}).
+\emph{Right:} At logit spread $\Delta = 7$, FP8 E4M3FN flushes $e^{-7} < 2^{-10}$ to $0$, permanently trapping Sinkhorn--Knopp above backward gain $3.0$ for all $t \ge 0$, while FP64 converges to $1.0$ (Theorem~\ref{thm:underflow-trap}).}
+\label{fig:hardware}
+\end{figure}
+
+\section{Certified Alternatives: Zero-Iteration BvN-24 and \texorpdfstring{$3\times 3$}{3x3} Cramer Dual-Newton}
+\label{sec:alternatives}
+
+Our analysis naturally suggests two mathematically certified alternatives to $20$-step Sinkhorn--Knopp, addressing distinct deployment constraints.
+
+\subsection{Zero-Iteration BvN-24 Projection (Exact for \texorpdfstring{$n = 4$}{n = 4})}
+By the Birkhoff--von Neumann theorem~\cite{birkhoff1946}, $\Birk_n$ is the convex hull of the $n!$ permutation matrices. For DeepSeek's default expansion rate $n = 4$, $n! = 24$ is tiny: instead of projecting $n^2 = 16$ logits through $20$ sequential Sinkhorn iterations (which introduces $20$ loop dependencies in forward and $20$ checkpointed stages in backward differentiation), the residual gating head simply emits $24$ logits $z \in \R^{24}$, applies a single softmax $w = \mathrm{softmax}(z) \in \Delta_{23}$, and forms
+\begin{equation}
+\label{eq:bvn24}
+M_{\mathrm{BvN}}(w) = \sum_{k=0}^{23} w_k P_{\pi_k}, \qquad w_k \ge 0,\quad \sum_{k=0}^{23} w_k = 1,
+\end{equation}
+where $\{\pi_0, \dots, \pi_{23}\} = S_4$. Because the $24$ permutation matrices are sparse ($4$ ones each),~\eqref{eq:bvn24} reduces to a single fixed $16 \times 24$ sparse gather-add (or $24\times 16$ dense matmul) with zero iterations, zero divisions beyond softmax, and zero risk of Sinkhorn stagnation or underflow traps.
+
+\begin{theorem}[Unconditional BvN-24 Exactness]
+\label{thm:bvn24}
+In \code{BirkhoffNorms.lean}, the explicit table \texttt{s4Perm : Fin 24 $\to$ Fin 4 $\to$ Fin 4} is verified bijective via the sound checker \code{checkS4Bijective_sound}. Over any ordered field $K$, for every weight vector $w : \mathrm{Fin}\,24 \to K$ with $w_k \ge 0$ and $\sum_{k=0}^{23} w_k = 1$, and every depth $L \ge 0$:
+\begin{align}
+M_{\mathrm{BvN}}(w) &\in \Birk_4 && (\mcode{bvn24_doubly_stochastic}), \\
+\|M_{\mathrm{BvN}}(w)\,x\|_2^2 &\le \|x\|_2^2 \quad \forall x \in K^4 && (\mcode{bvn24_l2_nonexpansive}), \\
+\bigl(M_{\mathrm{BvN}}(w)\bigr)^L &\in \Birk_4 && (\mcode{bvn24_pow_doubly_stochastic}).
+\end{align}
+\end{theorem}
+
+\noindent\emph{Scope of BvN-24.}
+Because the number of extreme points grows as $n!$, BvN-$n!$ is directly practical for $n=4$ ($24$ weights, only $+8$ scalar logits per residual head relative to mHC's $16$) and potentially $n=5$ ($120$ weights), but does not scale to large $n$ (e.g.\ $n \ge 8$). For arbitrary $n$ or strict $16$-logit drop-in compatibility with existing mHC checkpoints, we next formalize an exact second-order dual solver.
+
+\subsection{Branchless \texorpdfstring{$3\times 3$}{3x3} Cramer Dual-Newton Solver (Drop-In \texorpdfstring{$16$}{16}-Logit)}
+Given $4\times 4$ logits $\widetilde{H}$ and shifted kernel $K_{ij} = \exp(\widetilde{H}_{ij} - \max_{i'} \widetilde{H}_{i'j}) > 0$, Sinkhorn projection minimizes the strictly convex reduced dual objective over $u = (u_0, u_1, u_2) \in \R^3$ (fixing gauge $u_3 = 0$):
+\begin{equation}
+\label{eq:dual-obj}
+\Phi(u) = \sum_{j=0}^3 \ln\!\left(\sum_{i=0}^3 e^{u_i} K_{ij}\right) - \sum_{i=0}^2 u_i,
+\end{equation}
+where $P_{ij}(u) = e^{u_i} K_{ij} / \sum_{r=0}^3 e^{u_r} K_{rj}$ is column-stochastic for every $u$.
+Differentiating~\eqref{eq:dual-obj} yields gradient $g_i = r_i(P) - 1$ ($i=0,1,2$) and $3\times 3$ symmetric Hessian
+\[
+H_{ii}(P) = r_i(P) - \sum_{j=0}^3 P_{ij}^2, \qquad H_{ik}(P) = -\sum_{j=0}^3 P_{ij} P_{kj} \quad (i \ne k).
+\]
+Our module \code{DualNewton.lean} ($11$ public theorems) proves that the damped $3\times 3$ Newton system $(H(P) + \lambda I)\Delta u = -g$ is unconditionally nonsingular, solvable in closed form by $3\times 3$ Cramer's rule with zero pivoting or branching, and yields a strict descent direction.
+
+\begin{theorem}[$24$-Square Identity, Strict PD, and Exact Cramer Descent]
+\label{thm:dual-newton}
+Let $K$ be an ordered field and let $P \in K^{4\times 4}$ be column-stochastic.
+\begin{enumerate}
+\item \emph{Exact $24$-square decomposition:} For all $(x_0, x_1, x_2) \in K^3$,
+\begin{equation}
+\label{eq:24-squares}
+\begin{aligned}
+x^\top H(P) x = \sum_{j=0}^3 \Bigl(&
+P_{0j}P_{1j}(x_0-x_1)^2 + P_{0j}P_{2j}(x_0-x_2)^2 + P_{1j}P_{2j}(x_1-x_2)^2 \\
+&+ P_{0j}P_{3j} x_0^2 + P_{1j}P_{3j} x_1^2 + P_{2j}P_{3j} x_2^2
+\Bigr)
+\end{aligned}
+\end{equation}
+(\code{dualHess3_quadForm_eq_24_squares}).
+\item \emph{Strict positive definiteness and determinant positivity:} If $P$ is strictly positive, then $H(P)$ is strictly positive definite and $\det H(P) > 0$ (\code{dualHess3_strict_pd}, \code{dualHess3_det_pos}). For any column-stochastic $P$ (even with zero entries) and any damping $\lambda > 0$, $H_\lambda = H(P) + \lambda I_3$ is strictly positive definite and $\det(H_\lambda) > 0$ (\code{dampedHess3_strict_pd}, \code{dampedHess3_det_pos}), proved via a direct ordered-field Sylvester criterion (\code{sym3_det_pos_of_strict_pd}).
+\item \emph{Exact Cramer solve and strict descent:} The closed-form $3\times 3$ adjugate-over-determinant vector $\Delta u = -H_\lambda^{-1} g$ satisfies $H_\lambda \Delta u = -g$ identically (\code{cramer3_solves_exact}) and, whenever $g \ne 0$ and $\lambda > 0$, obeys strict descent:
+\begin{equation}
+g_0 \Delta u_0 + g_1 \Delta u_1 + g_2 \Delta u_2 < 0
+\qquad (\mcode{cramer3_newton_strict_descent}).
+\end{equation}
+\end{enumerate}
+\end{theorem}
+
+In numerical implementation (Section~\ref{sec:experiments}), we preserve the exact strict descent direction $\Delta u$ by applying \emph{uniform} step-length scaling $\alpha = \min(1, 8 / \|\Delta u\|_\infty) > 0$ (rather than coordinate-wise clipping, which can break $g^\top \Delta u < 0$), checking monotone dual decrease $\Phi(u + \alpha \Delta u) \le \Phi(u) + 10^{-12}$, and falling back on rare ill-conditioned samples to an exact Sinkhorn row-update step in dual coordinates, followed by one optional Sinkhorn polish step (\code{Hybrid-CN6+1}).
+
+\section{Formal Verification Architecture and Independent Checkers}
+\label{sec:verification}
+
+To prevent tautologies, hidden axioms, or parser bugs, our formalization enforces a strict multi-layer audit architecture summarized in Table~\ref{tab:lean-modules}.
+
+\begin{table}[t]
+\centering
+\caption{Module breakdown of the zero-Mathlib Lean~4.37.0 library \code{MHCCert}. All $254$ public theorems are audited in \code{MHCCert/Audit.lean} with zero \code{sorry}, zero \code{native_decide}, and zero custom axioms.}
+\label{tab:lean-modules}
+\footnotesize
+\begin{tabular}{@{}llrr@{}}
+\toprule
+Lean module & Mathematical content & Public & Role \\
+\midrule
+\code{BirkhoffNorms.lean} & Closure, Schur $\ell_2$, universal $n$-ceiling, BvN-24 & 44 & Domain \\
+\code{SinkhornExact.lean} & Birkhoff--Bushell, exact $U_n$, $2^{64}$-dyadic soundness & 62 & Domain \\
+\code{WitnessTables.lean} & Certified $U_4(2^{-16}), B_4(2^{-18}), B_4(2^{-20})$ traces & 3 & Domain \\
+\code{DualNewton.lean} & $24$-square Hessian, Sylvester $\det>0$, Cramer descent & 11 & Domain \\
+\code{HardwarePrecision.lean} & BF16 RNE drift, FP8/BF16 underflow, permanent trap & 17 & Domain \\
+\midrule
+\multicolumn{2}{@{}l}{\textbf{Domain theorems subtotal}} & \textbf{137} & \\
+\code{OrderedField.lean} & Zero-Mathlib \texttt{OrderedField}~$K$, \code{QRat}, \code{QField} & 117 & Foundation \\
+\midrule
+\multicolumn{2}{@{}l}{\textbf{Total audited public theorems (\code{Audit.lean} exact set match)}} & \textbf{254} & \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{itemize}
+\item \textbf{Pure Lean~4.37.0 kernel:} Zero external packages (no Mathlib). Every executable checker---namely \code{checkS4Bijective}, \code{ivRowNormCheck}, \code{ivColNormCheck}, \code{ivMatPow60Check}, \code{ivPairCheckCol0Gt}, \code{Mat4Nat.allPosB}, and \code{ivSinkhornTraceValid}---is paired with a universally quantified soundness theorem (\code{_sound}). The audit file \code{MHCCert/Audit.lean} executes \texttt{\#print axioms} on the exact set of all $254$ public theorems ($59$ zero-axiom theorems, $195$ using only Lean's standard axioms \code{propext}, \code{Classical.choice}, and \code{Quot.sound}).
+\item \textbf{Three independent zero-float rational verifiers:} Every exact certificate in \code{data/mhc_certificates.json} (zero JSON floats; every rational stored as an integer pair $[p, q]$) is re-verified independently by three separate implementations:
+  (i) Python (\code{verifiers/python/verify_mhc_certs.py}), audited with \code{--ast-zero-float} so no floating-point literal, call, or division appears anywhere in its AST;
+  (ii) strict ISO~C99 (\code{verifiers/c99/verify_mhc_certs.c}), compiled under \texttt{-std=c99} \texttt{-Wall} \texttt{-Wextra} \texttt{-Wpedantic} \texttt{-pedantic-errors} \texttt{-Werror} \texttt{-O2} with zero floats and zero \code{__int128}, implementing portable base-$2^{32}$ big-integer and exact rational arithmetic; and
+  (iii) pure Julia stdlib \code{Rational{BigInt}} (\code{verifiers/julia/verify_mhc_certs.jl}).
+\item \textbf{Negative falsifiability suite:} \code{verifiers/python/test_negative_tamper.py} applies $14$ targeted mutations to \code{data/mhc_certificates.json} (corrupting Birkhoff--Bushell exponents/bounds, star ratios, dyadic witness boxes, BF16 hex values, FP8 Taylor sums, $S_4$ permutations, Cramer determinants, and injecting unknown keys); both Python and strict ISO~C99 reject $14/14$ mutations.
+\end{itemize}
+
+\section{Reproducible Empirical Evaluation (CPU and Blackwell GPU)}
+\label{sec:experiments}
+
+All CPU experiments below run reproducibly via \code{experiments/run_local_mhc_benchmarks.py} (archived in \code{data/mhc_cpu_empirical.json}), and all GPU experiments run via \code{experiments/eval_fineweb_mhc_gpt.py} (archived in \code{data/mhc_gpu_blackwell_results.json} with SHA-256 verification).
+
+\subsection{Exhaustive \texorpdfstring{$2^{16}$}{2\^{}16}-Corner Scan and Depth Accumulation}
+For each logit bound $B \in \{2, 3, 4, 5, 6, 8, 10\}$ ($\Delta = 2B$), we exhaustively evaluate all $2^{16} = 65{,}536$ extreme corner matrices $\widetilde{H} \in \{-B, +B\}^{4\times 4}$ under DeepSeek's exact $t_{\max}=20$ Sinkhorn iteration~\eqref{eq:mhc-eq9} and measure worst-case $1$-layer and $60$-layer backward $\amax$ gains.
+
+\begin{table}[t]
+\centering
+\caption{Exhaustive $2^{16}$-corner sweep over $\widetilde{H} \in \{-B, +B\}^{4\times 4}$ under DeepSeek's exact $t_{\max}=20$ Sinkhorn iteration (FP64). Even at moderate spread $\Delta = 8$ ($B=4$), $60$-layer backward gain exceeds $2.14\times$; by $\Delta = 16$, it reaches $3.8238\times$ ($95.6\%$ of the universal ceiling $n=4$).}
+\label{tab:corners}
+\small
+\begin{tabular}{@{}rrrrrr@{}}
+\toprule
+$B$ & Spread $\Delta = 2B$ & $\max_{2^{16}} \|M^{(20)}\|_1$ & Mask (1L) & $\max_{2^{16}} \|(M^{(20)})^{60}\|_1$ & Mask (60L) \\
+\midrule
+2.0 & 4.0 & 1.006152 & \code{0x7877} & 1.141570 & \code{0x8777} \\
+3.0 & 6.0 & 1.015664 & \code{0x01ee} & 1.490323 & \code{0xb42b} \\
+4.0 & 8.0 & 1.034182 & \code{0x13ce} & 2.141970 & \code{0xb4b0} \\
+5.0 & 10.0 & 1.057664 & \code{0x15ae} & 2.879078 & \code{0xe5a1} \\
+6.0 & 12.0 & 1.070485 & \code{0x136c} & 3.437298 & \code{0xc4b3} \\
+8.0 & 16.0 & 1.077040 & \code{0x385a} & 3.823805 & \code{0x8569} \\
+10.0 & 20.0 & 1.077170 & \code{0x15ac} & 3.841434 & \code{0xc4a3} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+As summarized in Table~\ref{tab:corners} and Figure~\ref{fig:blowup}, a seemingly benign $1$-layer backward defect of just $3.4\%$ (at $\Delta=8$) or $7.7\%$ (at $\Delta=16$) compounds across $L=60$ sublayers to $2.14\times$ and $3.82\times$, respectively, approaching $3.8414\times$ ($96.0\%$ of the universal ceiling $n=4$) at $\Delta=20$.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\textwidth]{figures/fig2_sinkhorn20_blowup.pdf}
+\caption{\textbf{Depth accumulation and exhaustive $2^{16}$-corner worst-case sweep at $t_{\max}=20$.}
+\emph{Left:} Depth growth of $\|(M^{(20)})^L\|_1$ across $L=1,\dots,60$ sublayers for the certified witnesses of Theorems~\ref{thm:star-exact}--\ref{thm:pos-witnesses} and the $\Delta=12$ corner \code{0xc4b3}, compared against exact Birkhoff / BvN-24 ($\equiv 1.0$).
+\emph{Right:} Exhaustive maximum over all $65{,}536$ matrices in $\{-B,+B\}^{4\times 4}$ as a function of logit spread $\Delta = 2B$.}
+\label{fig:blowup}
+\end{figure}
+
+\subsection{32,768-Matrix Vectorized Accuracy--Latency Pareto Frontier}
+We next benchmark $8$ projection methods on $N = 32{,}768$ random $4\times 4$ logit matrices drawn i.i.d.\ from $U[-8, 8]$ ($\Delta \le 16$, fixed NumPy seed \code{20261224}; BvN-24 uses $32{,}768$ i.i.d.\ $U[-8,8]^{24}$ vectors), measuring median vectorized FP64 latency across $3$ timed passes after warmup, Birkhoff defect $\max(|\|M\|_\infty - 1|, |\|M\|_1 - 1|)$, and $60$-layer backward gain over the first $4{,}096$ matrices.
+
+\begin{table}[t]
+\centering
+\caption{Vectorized CPU Pareto benchmark across $32{,}768$ random matrices ($U[-8,8]$, FP64, seed \code{20261224}). BvN-24 dominates both accuracy and latency ($19.2\times$ faster than Sinkhorn-20 with $0.00$ median error); Hybrid-CN6+1 drives $99\%$ of $16$-logit matrices below $8.24\times 10^{-7}$ error.}
+\label{tab:pareto}
+\footnotesize
+\setlength{\tabcolsep}{4.5pt}
+\begin{tabular}{@{}lrrrrrrr@{}}
+\toprule
+Method & Time (ms) & Med.\ err & p95 err & p99 err & Max err & 60L p99 & 60L max \\
+\midrule
+Sinkhorn-5 & 14.02 & $8.56\times 10^{-2}$ & $3.04\times 10^{-1}$ & $5.31\times 10^{-1}$ & $9.89\times 10^{-1}$ & 3.7407 & 3.9692 \\
+Sinkhorn-10 & 25.59 & $2.56\times 10^{-2}$ & $8.95\times 10^{-2}$ & $1.25\times 10^{-1}$ & $4.49\times 10^{-1}$ & 3.0566 & 3.8082 \\
+Sinkhorn-20 (mHC) & 49.60 & $4.91\times 10^{-3}$ & $3.43\times 10^{-2}$ & $4.56\times 10^{-2}$ & $7.59\times 10^{-2}$ & 2.2499 & 3.0154 \\
+Sinkhorn-50 & 122.20 & $9.49\times 10^{-5}$ & $1.01\times 10^{-2}$ & $1.47\times 10^{-2}$ & $2.53\times 10^{-2}$ & 1.5164 & 1.9888 \\
+Cramer-Newton-4 & 83.03 & $1.98\times 10^{-9}$ & $8.74\times 10^{-4}$ & $1.12\times 10^{-2}$ & $5.33\times 10^{-1}$ & 1.0640 & 2.0995 \\
+Cramer-Newton-6 & 125.88 & $2.22\times 10^{-16}$ & $3.72\times 10^{-10}$ & $1.10\times 10^{-6}$ & $3.76\times 10^{-1}$ & 1.0000 & 1.3016 \\
+Hybrid-CN6+1 & 128.98 & $2.22\times 10^{-16}$ & $2.81\times 10^{-10}$ & $8.24\times 10^{-7}$ & $1.71\times 10^{-1}$ & 1.0000 & 1.1191 \\
+\textbf{BvN-24 (0-iter)} & \textbf{2.58} & $\mathbf{0.00}$ & $\mathbf{2.22\times 10^{-16}}$ & $\mathbf{4.44\times 10^{-16}}$ & $\mathbf{4.44\times 10^{-16}}$ & \textbf{1.0000} & \textbf{1.0000} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Table~\ref{tab:pareto} and Figure~\ref{fig:pareto} highlight three quantitative findings:
+\begin{enumerate}
+\item \textbf{Typical $U[-8,8]$ drift under Sinkhorn-20:} Even on \emph{random} uniform logits (not adversarial), $1\%$ of matrices under DeepSeek's Sinkhorn-20 already exhibit $60$-layer backward gain $\ge 2.2499$, with a batch maximum of $3.0154$.
+\item \textbf{BvN-24 Pareto dominance for $n=4$:} Zero-iteration BvN-24 finishes in $2.58\,\mathrm{ms}$ ($19.2\times$ faster than vectorized Sinkhorn-20's $49.60\,\mathrm{ms}$) with exact $0.00$ median defect and $1 + 2.15\times 10^{-14}$ maximum $60$-layer gain.
+\item \textbf{Drop-in $16$-logit performance of Hybrid-CN6+1:} At roughly the same NumPy cost as Sinkhorn-50 ($128.98\,\mathrm{ms}$ vs.\ $122.20\,\mathrm{ms}$), Hybrid-CN6+1 improves median accuracy by $11$ orders of magnitude ($2.22\times 10^{-16}$ vs.\ $9.49\times 10^{-5}$) and p99 accuracy by $4$ orders of magnitude ($8.24\times 10^{-7}$ vs.\ $1.47\times 10^{-2}$). On the certified adversarial witness $B_4(2^{-20})$, Hybrid-CN6+1 reduces the $1$-layer backward gain from $1.076061$ to $1.000000000008$ and the $60$-layer backward gain from $3.695243$ to $1.000000000104$. Note honestly that on the rarest extreme samples in $U[-8,8]$, $6$ damped Newton steps can leave a tail max defect of $0.171$ ($60$-layer max $1.1191$), whereas BvN-24 eliminates tail error completely.
+\end{enumerate}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\textwidth]{figures/fig4_bvn24_newton_pareto.pdf}
+\caption{\textbf{Vectorized accuracy--latency Pareto frontier over $32{,}768$ matrices ($U[-8,8]$).}
+\emph{Left:} Median Birkhoff error vs.\ vectorized NumPy runtime. BvN-24 sits at the bottom-left optimum ($2.58\,\mathrm{ms}$, machine precision); Cramer Dual-Newton reaches $2.22\times 10^{-16}$ median error in $6$ iterations.
+\emph{Right:} Empirical quantile distribution of $1$-layer Birkhoff defect across all $32{,}768$ matrices.}
+\label{fig:pareto}
+\end{figure}
+
+\subsection{Blackwell GPU Kernel Microbenchmark and 3-Seed FineWeb-10B GPT Evaluation}
+We execute \code{experiments/eval_fineweb_mhc_gpt.py} on an NVIDIA RTX PRO~6000 Blackwell Workstation GPU ($96\,\mathrm{GB}$ VRAM, PyTorch~2.8.0+cu128). Every projection operator executes strictly in IEEE FP32 (disabling \code{autocast} BF16 downcast inside the mixing projection).
+
+\paragraph{Isolated GPU kernel microbenchmark.}
+Table~\ref{tab:gpu-kernels} reports CUDA-event median latencies across $32{,}768$ random FP32 matrices ($U[-8,8]$) in both eager PyTorch and \code{torch.compile} (Inductor) modes.
+Even against Inductor-fused Sinkhorn-20 ($0.261\,\mathrm{ms}$ fwd, $1.290\,\mathrm{ms}$ fwd+bwd), zero-iteration BvN-24 is $9.7\times$ faster in forward ($0.027\,\mathrm{ms}$) and $4.2\times$ faster in forward+backward ($0.310\,\mathrm{ms}$), while eliminating the $60$-layer worst-case blowup ($1.000011$ vs.\ $2.9574$).
+On the certified adversarial witness $B_4(2^{-20})$ in GPU FP32, Sinkhorn-20 amplifies $60$-layer backward gain to $3.695240$, whereas Hybrid-CN6+1 reduces it to $1.0000033$.
+
+\begin{table}[t]
+\centering
+\caption{Isolated NVIDIA RTX PRO~6000 Blackwell GPU kernel benchmark ($32{,}768$ FP32 matrices, $U[-8,8]$, CUDA events, PyTorch~2.8.0+cu128). Best GPU latency per mode is bolded.}
+\label{tab:gpu-kernels}
+\footnotesize
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{@{}lrrrrrrr@{}}
+\toprule
+Method & Eager fwd & Eager f+b & Comp.\ fwd & Comp.\ f+b & Med.\ err & p99 err & 60L max \\
+\midrule
+Sinkhorn-20 (mHC) & 0.636 ms & 2.581 ms & 0.261 ms & 1.290 ms & $6.91\times 10^{-3}$ & $4.90\times 10^{-2}$ & 2.9574 \\
+Cramer-Newton-6 & 4.175 ms & 20.051 ms & 0.365 ms & 2.696 ms & $8.82\times 10^{-8}$ & $2.68\times 10^{-5}$ & 1.1732 \\
+Hybrid-CN6+1 & 4.221 ms & 19.593 ms & 0.376 ms & 2.806 ms & $7.65\times 10^{-8}$ & $1.68\times 10^{-5}$ & 1.1726 \\
+\textbf{BvN-24 (0-iter)} & \textbf{0.027 ms} & \textbf{0.310 ms} & 0.066 ms & 0.548 ms & $\mathbf{7.08\times 10^{-8}}$ & $\mathbf{1.78\times 10^{-7}}$ & \textbf{1.0000} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\paragraph{Controlled 3-seed FineWeb-10B GPT pretraining ($L = 60$ sublayers).}
+We train $30$-layer ($L = 60$ sublayers: $30$ causal self-attention + $30$ SwiGLU MLP, $d_{\mathrm{model}} = 384$, $6$ heads, $\approx 75\text{M}$ parameters) GPT models across $3$ fixed seeds (\code{42}, \code{137}, \code{2026}) on pinned, SHA-256-verified binary shards of \code{kjj0/fineweb10B-gpt2} (commit \code{889765ea1f903759787add96995d81171b632d0c}), with identical learning rate ($6\times 10^{-4}$, $50$-step warmup + cosine decay), batch size $B = 64$, sequence length $T = 512$ ($32{,}768$ tokens/step, $500$ steps = $16.384\text{M}$ tokens/run, $245.76\text{M}$ tokens across all $15$ runs), and matched step-$0$ mixing matrix (diagonal $0.9479$, off-diagonal $0.0174$ across HC, Sinkhorn-20, Hybrid-CN6+1, and BvN-24). Projection operators for Sinkhorn-20 and Hybrid-CN6+1 are \code{torch.compile}-fused during training.
+
+\begin{table}[t]
+\centering
+\caption{Controlled $3$-seed matched-LR FineWeb-10B GPT pretraining on RTX PRO~6000 Blackwell ($L = 60$ sublayers, $500$ steps, $16.384\text{M}$ tokens/run). All metrics are per-token exact (non-averaged across tokens).}
+\label{tab:gpu-gpt}
+\footnotesize
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{@{}lrrrrrr@{}}
+\toprule
+Method & Params & Val loss (3 seeds) & End-to-end tok/s & Max 1L def & 60L bwd max & Max $\Delta$ \\
+\midrule
+ResNet (1-stream) & 72.62M & $5.9367 \pm 0.0081$ & 195,771 & $0.00$ & 1.0000 & 0.00 \\
+HC (unconstrained) & 74.83M & $5.8131 \pm 0.0142$ & 42,850 & $2.68$ & \textbf{4,459.95} & 1.74 \\
+\midrule
+Sinkhorn-20 (mHC) & 74.83M & $5.9910 \pm 0.0183$ & 41,779 & $3.71\times 10^{-4}$ & 1.0009 & 4.13 \\
+Hybrid-CN6+1 & 74.83M & $5.9820 \pm 0.0238$ & 41,403 & $4.51\times 10^{-7}$ & 1.0000 & 4.47 \\
+\textbf{BvN-24 (0-iter)} & 75.57M & $\mathbf{5.9459 \pm 0.0088}$ & \textbf{42,458} & $\mathbf{3.20\times 10^{-7}}$ & \textbf{1.0000} & 5.95 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Table~\ref{tab:gpu-gpt} and Figure~\ref{fig:blackwell} yield four concrete empirical findings:
+\begin{enumerate}
+\item \textbf{Live reproduction of HC $60$-sublayer explosion:} Unconstrained HC obtains the lowest short-horizon validation loss ($5.8131 \pm 0.0142$), but its per-token $60$-sublayer composite backward $\amax$ gain explodes to $644.4\times$, $1{,}662.1\times$, and $4{,}460.0\times$ across the three seeds (forward gain up to $3{,}256.5\times$), confirming the exact instability mechanism reported by DeepSeek~\cite{deepseek2025mhc}.
+\item \textbf{BvN-24 beats Sinkhorn-20 on $3/3$ seeds:} Among the manifold-constrained $4$-stream architectures, BvN-24 achieves lower validation loss than DeepSeek Sinkhorn-20 on every single seed ($5.9403$ vs.\ $6.0114$, $5.9560$ vs.\ $5.9859$, $5.9413$ vs.\ $5.9758$; mean improvement $-0.0451$, $> 2.4\times$ Sinkhorn-20's seed standard deviation), halves cross-seed variance ($0.0088$ vs.\ $0.0183$), reduces $1$-layer Birkhoff defect by $1{,}160\times$ ($3.20\times 10^{-7}$ vs.\ $3.71\times 10^{-4}$), and achieves the highest end-to-end throughput among manifold-constrained models ($42{,}458$ vs.\ $41{,}779\,\mathrm{tok/s}$). We note transparently that BvN-24 uses $+737{,}760$ additional parameters ($+0.99\%$) from $24$ vs.\ $16$ mixing logits, and that end-to-end throughput differs by $+1.6\%$ rather than $9.7\times$ because uncompiled $4$-stream attention, SwiGLU, and residual \code{einsum} operations dominate step time.
+\item \textbf{Hybrid-CN6+1 drop-in parity:} With identical $16$-logit parameter count ($74.83\text{M}$) and throughput within $0.9\%$ of compiled Sinkhorn-20 ($41{,}403$ vs.\ $41{,}779\,\mathrm{tok/s}$), Hybrid-CN6+1 matches Sinkhorn-20's validation loss ($5.9820 \pm 0.0238$) while tightening the $1$-layer Birkhoff constraint by $820\times$ ($4.51\times 10^{-7}$ vs.\ $3.71\times 10^{-4}$).
+\item \textbf{Confirmation of the benign-regime theorem and honest horizon caveat:} During this $500$-step run, Sinkhorn-20's learned logit spread remained modest ($\Delta \le 4.13$), keeping composite $60$-sublayer gain at $1.0009$---empirically validating Theorem~\ref{thm:bb-main} in the benign regime while contrasting with the near-boundary $U[-8,8]$ and $B_4(2^{-20})$ regimes ($2.9574\times$ and $3.6952\times$). Moreover, at this $16.38\text{M}$-token horizon, $1$-stream ResNet ($5.9367 \pm 0.0081$) remains within one standard deviation of BvN-24; multi-billion-token scaling remains future work.
+\end{enumerate}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\textwidth]{figures/fig5_blackwell_gpu_eval.pdf}
+\caption{\textbf{NVIDIA RTX PRO~6000 Blackwell GPU evaluation.}
+\emph{Left:} Isolated FP32 kernel latency over $32{,}768$ matrices ($U[-8,8]$), plotting best GPU time (compiled for Sinkhorn/Newton, eager for BvN-24). BvN-24 is $9.7\times$ faster in forward and $4.2\times$ faster in forward+backward than compiled Sinkhorn-20.
+\emph{Right:} $3$-seed matched-LR FineWeb-10B validation loss at $L = 60$ sublayers ($75\text{M}$ params, $16.38\text{M}$ tokens/run; dots show individual seeds, bars show mean $\pm$ std). BvN-24 outperforms Sinkhorn-20 on $3/3$ seeds ($-0.0451$ mean) with $1{,}160\times$ tighter Birkhoff defect.}
+\label{fig:blackwell}
+\end{figure}
+
+\section{Conclusion}
+\label{sec:conclusion}
+
+We have established a complete, machine-checked mathematical theory of DeepSeek's mHC Sinkhorn--Knopp projection in pure Lean~4.37.0 ($254$ audited public theorems: $137$ domain, $117$ foundation), backed by three independent zero-float rational checkers, $14/14$ negative tamper tests, and controlled CPU and Blackwell GPU evaluations. Our results draw a crisp boundary between the two regimes of finite Sinkhorn projection: geometric contraction holds rigorously when the cross-ratio bound $\kappa$ is small, whereas near-boundary logits trigger an $O(1/t)$ plateau reaching $92.4\%$ of the universal $n=4$ ceiling on strictly positive inputs at $t_{\max}=20$, compounded by bit-exact BF16 rounding drift ($>1.5049\times$) and permanent FP8 underflow traps ($>3.0\times$). For $n=4$, zero-iteration BvN-24 eliminates iterative overhead and approximation error unconditionally ($9.7\times$ faster isolated GPU forward kernel and $-0.0451$ lower $3$-seed FineWeb-10B validation loss than Sinkhorn-20 across $3/3$ seeds at $L=60$ sublayers); for strict $16$-logit compatibility, safeguarded $3\times 3$ Cramer Dual-Newton delivers provably positive-definite quadratic convergence with $820\times$ tighter Birkhoff precision at $<1\%$ end-to-end training overhead.
+
+\section*{Reproducibility and Artifact Availability}
+All Lean~4.37.0 proofs (\code{lean/MHCCert/}), exact rational certificates (\code{data/mhc_certificates.json}), Python/ISO~C99/Julia zero-float verifiers (\code{verifiers/}), $14$-case negative tamper suite, CPU and Blackwell GPU benchmark scripts (\code{experiments/}), archived empirical JSON files, and SHA-256 manifest (\code{data/SHA256SUMS.txt}) are self-contained in the companion artifact repository.
+
+\begin{thebibliography}{9}
+
+\bibitem{birkhoff1946}
+G.~Birkhoff,
+\emph{Tres observaciones sobre el \'algebra lineal},
+Univ.\ Nac.\ Tucum\'an Rev.\ Ser.~A \textbf{5} (1946), 147--151.
+
+\bibitem{birkhoff1957}
+G.~Birkhoff,
+\emph{Extensions of Jentzsch's theorem},
+Trans.\ Amer.\ Math.\ Soc.\ \textbf{85} (1957), 219--227.
+
+\bibitem{bushell1973}
+P.~J.~Bushell,
+\emph{Hilbert's metric and positive contraction mappings in a Banach space},
+Arch.\ Rational Mech.\ Anal.\ \textbf{52} (1973), 330--338.
+
+\bibitem{franklin1989}
+J.~Franklin and J.~Lorenz,
+\emph{On the scaling of multidimensional matrices},
+Linear Algebra Appl.\ \textbf{114/115} (1989), 717--735.
+
+\bibitem{knight2008}
+P.~A.~Knight,
+\emph{The Sinkhorn--Knopp algorithm: convergence and applications},
+SIAM J.\ Matrix Anal.\ Appl.\ \textbf{30} (2008), no.~1, 261--275.
+
+\bibitem{sinkhorn1964}
+R.~Sinkhorn,
+\emph{A relationship between arbitrary positive matrices and doubly stochastic matrices},
+Ann.\ Math.\ Statist.\ \textbf{35} (1964), no.~2, 876--879.
+
+\bibitem{deepseek2025mhc}
+Z.~Xie, Y.~Wei, H.~Cao, C.~Zhao, C.~Deng, J.~Li, D.~Dai, H.~Gao, J.~Chang, K.~Yu, L.~Zhao, S.~Zhou, Z.~Xu, Z.~Zhang, W.~Zeng, S.~Hu, Y.~Wang, J.~Yuan, L.~Wang, and W.~Liang,
+\emph{mHC: Manifold-Constrained Hyper-Connections},
+arXiv:2512.24880v2 (2025).
+
+\bibitem{zhu2024hc}
+D.~Zhu, H.~Huang, Z.~Huang, Y.~Zeng, Y.~Mao, B.~Wu, Q.~Min, and X.~Zhou,
+\emph{Hyper-Connections},
+arXiv:2409.19606 (2024).
+
+\end{thebibliography}
+
+\end{document}

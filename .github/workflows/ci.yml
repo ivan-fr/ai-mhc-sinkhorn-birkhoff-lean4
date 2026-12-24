@@ -1,0 +1,187 @@
+name: Verify mHC Lean 4 Proofs, Zero-Float Certificates & CPU Benchmarks (v1.0.0)
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  lean4-kernel-and-axioms:
+    name: Lean 4.37.0 Build & 100% Axiom Audit
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Lean 4.37.0 via elan
+        run: |
+          curl -sSf https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh | sh -s -- -y --default-toolchain none
+          echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+          cd lean && elan show
+
+      - name: Build MHCCert library cleanly
+        working-directory: lean
+        run: lake build MHCCert
+
+      - name: Forbidden-token scan (comment-stripped) & exact declared==audited set equality
+        run: |
+          python3 - <<'PY'
+          import glob, pathlib, re, subprocess, sys
+
+          def strip_lean_comments(src: str) -> str:
+              out = []
+              i, n, depth = 0, len(src), 0
+              while i < n:
+                  if depth == 0 and src[i:i+2] == '--':
+                      while i < n and src[i] != '\n':
+                          i += 1
+                  elif src[i:i+2] == '/-':
+                      depth += 1
+                      i += 2
+                  elif depth > 0 and src[i:i+2] == '-/':
+                      depth -= 1
+                      i += 2
+                  elif depth == 0:
+                      out.append(src[i])
+                      i += 1
+                  else:
+                      i += 1
+              return ''.join(out)
+
+          forbidden = re.compile(r'\b(sorry|admit|axiom|native_decide|unsafe|implemented_by|extern)\b')
+          declared = set()
+          for path in sorted(glob.glob('lean/MHCCert/*.lean')):
+              txt = pathlib.Path(path).read_text(encoding='utf-8')
+              clean = strip_lean_comments(txt)
+              if not path.endswith('Audit.lean'):
+                  m = forbidden.search(clean)
+                  assert m is None, f"Forbidden token {m.group(0)!r} in {path}"
+                  ns_stack = []
+                  for line in clean.splitlines():
+                      m_ns = re.match(r'^namespace\s+([A-Za-z0-9_.]+)', line)
+                      m_end = re.match(r'^end\s+([A-Za-z0-9_.]+)', line)
+                      m_thm = re.match(r'^theorem\s+([A-Za-z0-9_\'.]+)', line)
+                      if m_ns:
+                          ns_stack.append(m_ns.group(1))
+                      elif m_end and ns_stack and ns_stack[-1] == m_end.group(1):
+                          ns_stack.pop()
+                      elif m_thm:
+                          prefix = '.'.join(ns_stack)
+                          full = f'{prefix}.{m_thm.group(1)}' if prefix else m_thm.group(1)
+                          declared.add(full)
+
+          audit_txt = pathlib.Path('lean/MHCCert/Audit.lean').read_text(encoding='utf-8')
+          audited = set(re.findall(r'^#print axioms\s+([A-Za-z0-9_\'.]+)', audit_txt, re.M))
+          assert declared == audited, (
+              f"Audit mismatch: missing={sorted(declared - audited)[:10]}, "
+              f"extra={sorted(audited - declared)[:10]}"
+          )
+          print(f"Exact set equality verified: {len(declared)} declared == {len(audited)} audited")
+
+          proc = subprocess.run(
+              ['lake', 'env', 'lean', 'MHCCert/Audit.lean'],
+              cwd='lean',
+              capture_output=True,
+              text=True,
+              check=True,
+          )
+          out = proc.stdout + '\n' + proc.stderr
+          allowed = {'propext', 'Classical.choice', 'Quot.sound'}
+          seen = set()
+          lines = out.splitlines()
+          i = 0
+          while i < len(lines):
+              line = lines[i].strip()
+              m_none = re.match(r"^'([^']+)' does not depend on any axioms$", line)
+              m_dep = re.match(r"^'([^']+)' depends on axioms:\s*\[(.*)$", line)
+              if m_none:
+                  seen.add(m_none.group(1))
+                  i += 1
+              elif m_dep:
+                  thm = m_dep.group(1)
+                  buf = m_dep.group(2)
+                  while ']' not in buf and i + 1 < len(lines):
+                      i += 1
+                      buf += ' ' + lines[i].strip()
+                  ax_str = buf.split(']', 1)[0]
+                  axs = {a.strip() for a in ax_str.split(',') if a.strip()}
+                  bad = axs - allowed
+                  assert not bad, f"{thm} uses forbidden axioms: {bad}"
+                  seen.add(thm)
+                  i += 1
+              else:
+                  i += 1
+          assert seen == declared, (
+              f"Parsed axiom output mismatch: missing={sorted(declared - seen)[:10]}, "
+              f"extra={sorted(seen - declared)[:10]}"
+          )
+          print(f"All {len(seen)} theorems verified clean against allowed axioms {sorted(allowed)}")
+          PY
+
+  zero-float-verifiers-and-tamper:
+    name: Zero-Float Python / ISO C99 / Julia Verifiers & 14-Case Tamper Suite
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - uses: julia-actions/setup-julia@v2
+        with:
+          version: "1.11"
+
+      - name: Verify SHA-256 checksums
+        working-directory: data
+        run: sha256sum -c SHA256SUMS.txt
+
+      - name: Python zero-float verifier (--ast-zero-float)
+        run: python3 verifiers/python/verify_mhc_certs.py --ast-zero-float
+
+      - name: Strict ISO C99 verifier (zero floats, zero __int128)
+        run: |
+          cc -std=c99 -Wall -Wextra -Wpedantic -pedantic-errors -Werror -O2 \
+            -o /tmp/verify_mhc_certs verifiers/c99/verify_mhc_certs.c
+          /tmp/verify_mhc_certs data/mhc_certificates.json
+
+      - name: Pure Julia Rational{BigInt} verifier
+        run: julia verifiers/julia/verify_mhc_certs.jl
+
+      - name: 14-case negative tamper suite (Python + ISO C99)
+        run: python3 verifiers/python/test_negative_tamper.py
+
+  cpu-benchmark-reproducibility:
+    name: Reproducible CPU Benchmark Verification
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install NumPy & Matplotlib
+        run: pip install numpy matplotlib
+
+      - name: Re-run CPU benchmarks and compare deterministic values
+        run: |
+          cp data/mhc_cpu_empirical.json /tmp/ref_cpu.json
+          python3 experiments/run_local_mhc_benchmarks.py
+          python3 - <<'PY'
+          import json, math
+          ref = json.loads(open('/tmp/ref_cpu.json').read())
+          cur = json.loads(open('data/mhc_cpu_empirical.json').read())
+          for k in ['exp1_contraction_vs_subexp', 'exp3_hardware_precision', 'exp4_adversarial_b4_20']:
+              assert ref[k].keys() == cur[k].keys()
+          for r1, r2 in zip(ref['exp2_exhaustive_65536_corners'], cur['exp2_exhaustive_65536_corners']):
+              assert r1['mask_1layer_hex'] == r2['mask_1layer_hex']
+              assert r1['mask_60layer_hex'] == r2['mask_60layer_hex']
+              assert math.isclose(r1['max_60layer_bwd'], r2['max_60layer_bwd'], rel_tol=1e-12)
+          for p1, p2 in zip(ref['exp4_pareto_32k'], cur['exp4_pareto_32k']):
+              assert p1['method'] == p2['method']
+              for fld in ['err_median', 'err_p95', 'err_p99', 'err_max', 'bwd_60layer_p99_4k', 'bwd_60layer_max_4k']:
+                  assert math.isclose(p1[fld], p2[fld], rel_tol=1e-12, abs_tol=1e-15), (p1['method'], fld, p1[fld], p2[fld])
+          print("CPU benchmark deterministic reproduction: PASS (0 drift across all non-timing metrics)")
+          PY

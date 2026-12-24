@@ -1,0 +1,6 @@
+name = "mhc_cert"
+version = "1.0.0"
+defaultTargets = ["MHCCert"]
+
+[[lean_lib]]
+name = "MHCCert"

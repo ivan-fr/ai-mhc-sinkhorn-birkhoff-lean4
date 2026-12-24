@@ -1,0 +1,12 @@
+.DS_Store
+__pycache__/
+*.pyc
+lean/.lake/
+verifiers/c99/verify_mhc_certs
+paper/*.aux
+paper/*.log
+paper/*.out
+paper/*.xdv
+paper/*.toc
+paper/*.fls
+paper/*.fdb_latexmk

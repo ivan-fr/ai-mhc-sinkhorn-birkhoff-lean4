@@ -1,0 +1,23 @@
+cff-version: 1.2.0
+message: "If you use these Lean 4 proofs, exact rational certificates, or benchmarks, please cite this work."
+type: software
+title: "Exact Birkhoff-Sinkhorn Contraction, Hardware Drift Counterexamples, and Zero-Iteration Projection for DeepSeek mHC"
+version: "1.0.0"
+date-released: "2026-12-24"
+license: MIT
+authors:
+  - family-names: "Bešević"
+    given-names: "Ivan"
+    affiliation: "Independent Researcher"
+repository-code: "https://github.com/ivan-fr/ai-mhc-sinkhorn-birkhoff-lean4"
+keywords:
+  - "Lean 4"
+  - "formal verification"
+  - "DeepSeek mHC"
+  - "Sinkhorn-Knopp"
+  - "Birkhoff polytope"
+  - "Birkhoff-Bushell contraction"
+  - "BF16 rounding drift"
+  - "FP8 underflow"
+  - "Cramer Dual-Newton"
+  - "Birkhoff-von Neumann"

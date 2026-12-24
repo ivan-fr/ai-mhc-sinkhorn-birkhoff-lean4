@@ -1,0 +1,411 @@
+#!/usr/bin/env python3
+"""Independent zero-float exact rational verifier for DeepSeek mHC Birkhoff-Sinkhorn certificates.
+
+Verifies every mathematical claim in data/mhc_certificates.json strictly in Python
+arbitrary-precision integers and fractions.Fraction (ZERO floating-point operations).
+Supports --ast-zero-float self-inspection to prove absence of float literals/calls.
+"""
+
+import ast
+import json
+import pathlib
+import sys
+from fractions import Fraction
+
+
+EXPECTED_TOP_KEYS = {
+    "schema_version",
+    "paper",
+    "reference_spec",
+    "birkhoff_bushell_exact",
+    "star_exact_lower_bound",
+    "positive_dyadic_witnesses",
+    "hardware_precision",
+    "bvn24_s4_permutations",
+    "dual_newton_3x3_cramer",
+}
+
+
+def check_ast_zero_float(script_path: pathlib.Path) -> None:
+    tree = ast.parse(script_path.read_text(encoding="utf-8"), filename=str(script_path))
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Constant) and isinstance(node.value, float):
+            raise AssertionError(f"AST zero-float violation: float literal {node.value!r}")
+        if isinstance(node, ast.Name) and node.id == "float":
+            if isinstance(node.ctx, ast.Load):
+                # Allow only inside this AST checker's isinstance(node.value, float) check
+                continue
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "float":
+            raise AssertionError("AST zero-float violation: float() call detected")
+        if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Div):
+            raise AssertionError(f"AST zero-float violation: bare '/' division at line {node.lineno}")
+
+
+def qdiv(a: Fraction, b: Fraction) -> Fraction:
+    if b.numerator == 0:
+        raise ZeroDivisionError("Exact rational division by zero")
+    return Fraction(a.numerator * b.denominator, a.denominator * b.numerator)
+
+
+def parse_frac(pair) -> Fraction:
+    if not (isinstance(pair, list) and len(pair) == 2 and all(isinstance(v, int) and not isinstance(v, bool) for v in pair)):
+        raise AssertionError(f"Invalid rational pair: {pair!r}")
+    if pair[1] <= 0:
+        raise AssertionError(f"Non-positive denominator in {pair!r}")
+    return Fraction(pair[0], pair[1])
+
+
+def reject_floats_in_json(obj, path="root") -> None:
+    if isinstance(obj, float):
+        raise AssertionError(f"Float detected in certificate JSON at {path}: {obj!r}")
+    if isinstance(obj, dict):
+        for k, v in obj.items():
+            reject_floats_in_json(v, f"{path}.{k}")
+    elif isinstance(obj, list):
+        for idx, v in enumerate(obj):
+            reject_floats_in_json(v, f"{path}[{idx}]")
+
+
+def decode_bf16_pos(code_hex: str) -> Fraction:
+    code = int(code_hex, 16)
+    if code < 0 or code >= 0x7F80:
+        raise AssertionError(f"Invalid positive finite BF16 code: {code_hex}")
+    e = (code >> 7) & 0xFF
+    m = code & 0x7F
+    if e == 0:
+        return Fraction(m, 1 << 133)
+    if e >= 134:
+        return Fraction((128 + m) * (1 << (e - 134)), 1)
+    return Fraction(128 + m, 1 << (134 - e))
+
+
+def verify_bf16_pos_rne(x: Fraction, code_hex: str) -> None:
+    code = int(code_hex, 16)
+    v = decode_bf16_pos(code_hex)
+    vlo = decode_bf16_pos(hex(code - 1))
+    vhi = decode_bf16_pos(hex(code + 1))
+    if code % 2 == 0:
+        if not (vlo + v <= 2 * x <= v + vhi):
+            raise AssertionError(f"BF16 even-code RNE failed for {x} -> {code_hex}")
+    else:
+        if not (vlo + v < 2 * x < v + vhi):
+            raise AssertionError(f"BF16 odd-code RNE failed for {x} -> {code_hex}")
+
+
+def decode_fp8_e4m3fn_pos(code_hex: str) -> Fraction:
+    code = int(code_hex, 16)
+    if code < 0 or code >= 127:
+        raise AssertionError(f"Invalid positive finite FP8 E4M3FN code: {code_hex}")
+    e = (code >> 3) & 0xF
+    m = code & 0x7
+    if e == 0:
+        return Fraction(m, 512)
+    if e >= 10:
+        return Fraction((8 + m) * (1 << (e - 10)), 1)
+    return Fraction(8 + m, 1 << (10 - e))
+
+
+def transpose4(M):
+    return [[M[i][j] for i in range(4)] for j in range(4)]
+
+
+def iv_row_norm4(lo, hi, D):
+    nlo = [[0] * 4 for _ in range(4)]
+    nhi = [[0] * 4 for _ in range(4)]
+    for i in range(4):
+        for j in range(4):
+            other_hi = sum(hi[i][k] for k in range(4) if k != j)
+            other_lo = sum(lo[i][k] for k in range(4) if k != j)
+            dhi = lo[i][j] + other_hi
+            dlo = hi[i][j] + other_lo
+            if dhi <= 0 or dlo <= 0:
+                raise AssertionError("Non-positive monotone denominator")
+            nlo[i][j] = (lo[i][j] * D) // dhi
+            nhi[i][j] = (hi[i][j] * D + dlo - 1) // dlo
+    return nlo, nhi
+
+
+def iv_col_norm4(lo, hi, D):
+    tlo, thi = iv_row_norm4(transpose4(lo), transpose4(hi), D)
+    return transpose4(tlo), transpose4(thi)
+
+
+def iv_matmul4(alo, ahi, blo, bhi, D):
+    clo = [[0] * 4 for _ in range(4)]
+    chi = [[0] * 4 for _ in range(4)]
+    for i in range(4):
+        for j in range(4):
+            slo = sum(alo[i][k] * blo[k][j] for k in range(4))
+            shi = sum(ahi[i][k] * bhi[k][j] for k in range(4))
+            clo[i][j] = slo // D
+            chi[i][j] = (shi + D - 1) // D
+    return clo, chi
+
+
+def iv_matpow60(b20_lo, b20_hi, D):
+    p2 = iv_matmul4(b20_lo, b20_hi, b20_lo, b20_hi, D)
+    p4 = iv_matmul4(p2[0], p2[1], p2[0], p2[1], D)
+    p8 = iv_matmul4(p4[0], p4[1], p4[0], p4[1], D)
+    p16 = iv_matmul4(p8[0], p8[1], p8[0], p8[1], D)
+    p32 = iv_matmul4(p16[0], p16[1], p16[0], p16[1], D)
+    p48 = iv_matmul4(p32[0], p32[1], p16[0], p16[1], D)
+    p12 = iv_matmul4(p8[0], p8[1], p4[0], p4[1], D)
+    return iv_matmul4(p48[0], p48[1], p12[0], p12[1], D)
+
+
+def verify_certificates(cert_path: pathlib.Path) -> None:
+    data = json.loads(cert_path.read_text(encoding="utf-8"))
+    if not isinstance(data, dict):
+        raise AssertionError("Top-level JSON must be an object")
+    reject_floats_in_json(data)
+
+    keys = set(data.keys())
+    if keys != EXPECTED_TOP_KEYS:
+        raise AssertionError(f"Top-level key mismatch: extra={keys - EXPECTED_TOP_KEYS}, missing={EXPECTED_TOP_KEYS - keys}")
+
+    spec = data["reference_spec"]
+    if spec["expansion_rate_n"] != 4 or spec["sinkhorn_t_max"] != 20 or spec["depth_L"] != 60 or spec["iteration_order"] != "T_r(T_c(M))":
+        raise AssertionError(f"Unexpected reference_spec: {spec}")
+
+    # 1. Exact Birkhoff-Bushell contraction ceilings
+    bb = data["birkhoff_bushell_exact"]
+    if len(bb) != 3:
+        raise AssertionError(f"Expected 3 Birkhoff-Bushell cases, got {len(bb)}")
+    for case in bb:
+        n = case["n"]
+        kappa = case["kappa"]
+        t = case["t"]
+        m = case["exponent_2t_minus_1"]
+        if n != 4 or kappa < 2 or t < 1 or m != 2 * t - 1:
+            raise AssertionError(f"Invalid Birkhoff-Bushell params: {case}")
+        ub = parse_frac(case["certified_col_sum_ub"])
+        p = (kappa - 1) ** m
+        q = (kappa + 1) ** m
+        a = q + p
+        b = q - p
+        col_ub = Fraction(n * a * a, a * a + (n - 1) * b * b)
+        if not (col_ub <= ub):
+            raise AssertionError(f"Birkhoff-Bushell bound failed for kappa={kappa}, t={t}: {col_ub} > {ub}")
+
+    # 2. Exact closed-form O(1/t) Star lower bound
+    st = data["star_exact_lower_bound"]
+    if st["n"] != 4 or st["t_max"] != 20 or st["L"] != 60:
+        raise AssertionError("Star lower bound parameter mismatch")
+    single_exact = parse_frac(st["single_layer_col0_exact"])
+    comp_lb = parse_frac(st["composite_60layer_col0_lb"])
+    decay = parse_frac(st["decay_ratio_exact"])
+    # Independently simulate exact rational Sinkhorn-20 on U_4
+    M = [[Fraction(1) if (j == 0 or i == j) else Fraction(0) for j in range(4)] for i in range(4)]
+    for _ in range(20):
+        for j in range(4):
+            cs = sum(M[i][j] for i in range(4))
+            for i in range(4):
+                M[i][j] = qdiv(M[i][j], cs)
+        for i in range(4):
+            rs = sum(M[i][j] for j in range(4))
+            for j in range(4):
+                M[i][j] = qdiv(M[i][j], rs)
+    c0_exact = sum(M[i][0] for i in range(4))
+    if c0_exact != single_exact or M[1][1] != decay:
+        raise AssertionError(f"Star exact Sinkhorn-20 mismatch: col0={c0_exact}, diag={M[1][1]}")
+    comp_exact = Fraction(1) + Fraction(3) * (Fraction(1) - decay ** 60)
+    if not (comp_lb < comp_exact):
+        raise AssertionError(f"Star 60-layer composite bound failed: {comp_lb} >= {comp_exact}")
+
+    # 3. Strictly positive 2^64-dyadic monotone interval witnesses
+    pos_sec = data["positive_dyadic_witnesses"]
+    if pos_sec["dyadic_scale_exp2"] != 64:
+        raise AssertionError("Expected dyadic_scale_exp2 == 64")
+    D = 1 << 64
+    cases = pos_sec["cases"]
+    if len(cases) != 3:
+        raise AssertionError(f"Expected 3 strictly positive witnesses, got {len(cases)}")
+    for c in cases:
+        init = c["init_num"]
+        if len(init) != 4 or any(len(r) != 4 for r in init):
+            raise AssertionError(f"Invalid 4x4 init matrix in {c['name']}")
+        for i in range(4):
+            for j in range(4):
+                if init[i][j] <= 0:
+                    raise AssertionError(f"Non-positive entry in strictly positive witness {c['name']}")
+        lo = [row[:] for row in init]
+        hi = [row[:] for row in init]
+        for _ in range(20):
+            lo, hi = iv_col_norm4(lo, hi, D)
+            lo, hi = iv_row_norm4(lo, hi, D)
+        if lo != c["b20_lo"] or hi != c["b20_hi"]:
+            raise AssertionError(f"b20 enclosure mismatch for {c['name']}")
+        p60_lo, p60_hi = iv_matpow60(lo, hi, D)
+        if p60_lo != c["p60_lo"] or p60_hi != c["p60_hi"]:
+            raise AssertionError(f"p60 enclosure mismatch for {c['name']}")
+        lb1 = parse_frac(c["col0_1layer_lb"])
+        lb60 = parse_frac(c["col0_60layer_lb"])
+        c0_20 = sum(lo[i][0] for i in range(4))
+        c0_60 = sum(p60_lo[i][0] for i in range(4))
+        if not (lb1.numerator * D < c0_20 * lb1.denominator):
+            raise AssertionError(f"1-layer col0 lower bound failed for {c['name']}")
+        if not (lb60.numerator * D < c0_60 * lb60.denominator):
+            raise AssertionError(f"60-layer col0 lower bound failed for {c['name']}")
+
+    # 4. Hardware precision counterexamples
+    hw = data["hardware_precision"]
+    bf = hw["bf16_benign_row_drift"]
+    in_vals = [decode_bf16_pos(h) for h in bf["in_hex"]]
+    if len(in_vals) != 4 or in_vals != [parse_frac(p) for p in bf["in_exact"]]:
+        raise AssertionError("BF16 input decode mismatch")
+    sum_val = decode_bf16_pos(bf["sum_hex"])
+    if sum_val != parse_frac(bf["sum_exact"]):
+        raise AssertionError("BF16 sum decode mismatch")
+    verify_bf16_pos_rne(sum(in_vals), bf["sum_hex"])
+    out_vals = [decode_bf16_pos(h) for h in bf["out_hex"]]
+    if len(out_vals) != 4 or out_vals != [parse_frac(p) for p in bf["out_exact"]]:
+        raise AssertionError("BF16 output decode mismatch")
+    for xv, oh in zip(in_vals, bf["out_hex"]):
+        verify_bf16_pos_rne(qdiv(xv, sum_val), oh)
+    norm_sum = sum(out_vals)
+    if norm_sum != parse_frac(bf["normalized_row_sum_exact"]) or norm_sum <= Fraction(1):
+        raise AssertionError("BF16 normalized row sum mismatch")
+    bf_lb60 = parse_frac(bf["composite_60layer_lb"])
+    if not (bf_lb60 < norm_sum ** 60):
+        raise AssertionError("BF16 60-layer amplification bound failed")
+
+    fp8 = hw["fp8_e4m3fn_delta7_underflow"]
+    min_pos = decode_fp8_e4m3fn_pos(fp8["min_pos_hex"])
+    if min_pos != parse_frac(fp8["min_pos_exact"]) or parse_frac(fp8["flush_threshold_exact"]) * 2 != min_pos:
+        raise AssertionError("FP8 E4M3FN min_pos / flush threshold mismatch")
+    t_sum = Fraction(0)
+    term = Fraction(1)
+    for k in range(fp8["taylor_order"] + 1):
+        if k > 0:
+            term = qdiv(term * fp8["delta"], Fraction(k))
+        t_sum += term
+    if t_sum != parse_frac(fp8["taylor_e7_exact"]) or not (t_sum > fp8["taylor_e7_strict_lb"]):
+        raise AssertionError("FP8 Taylor e^7 verification failed")
+
+    bf89 = hw["bf16_delta89_underflow"]
+    e_lb = parse_frac(bf89["e_rational_lb"])
+    # Verify e_lb <= sum_{k=0}^5 1/k! = 163/60
+    e5 = sum(Fraction(1, fact) for fact in [1, 1, 2, 6, 24, 120])
+    if e_lb > e5:
+        raise AssertionError(f"e_rational_lb {e_lb} exceeds certified Taylor partial sum {e5}")
+    if not (e_lb ** bf89["delta"] > (1 << bf89["power_of_2_lb_exp"])):
+        raise AssertionError("BF16 delta=89 underflow power bound failed")
+
+    trap = hw["permanent_underflow_trap"]
+    T = [[Fraction(1) if (j == 0 or i == 3) else Fraction(0) for j in range(4)] for i in range(4)]
+    for step in range(1, trap["verified_horizon_t"] + 1):
+        for j in range(4):
+            cs = sum(T[i][j] for i in range(4))
+            for i in range(4):
+                T[i][j] = qdiv(T[i][j], cs)
+        for i in range(4):
+            rs = sum(T[i][j] for j in range(4))
+            for j in range(4):
+                T[i][j] = qdiv(T[i][j], rs)
+        if step == 1:
+            if T[3] != [parse_frac(p) for p in trap["trap_t1_row3_exact"]]:
+                raise AssertionError("Trap t=1 row 3 mismatch")
+        if not (sum(T[i][0] for i in range(4)) > trap["col0_permanent_strict_lb"]):
+            raise AssertionError(f"Trap col0 <= 3 at step {step}")
+
+    # 5. BvN-24 S_4 permutation completeness & Birkhoff preservation
+    perms = data["bvn24_s4_permutations"]
+    if len(perms) != 24:
+        raise AssertionError(f"Expected 24 permutations, got {len(perms)}")
+    seen = set()
+    for p in perms:
+        if sorted(p) != [0, 1, 2, 3]:
+            raise AssertionError(f"Invalid S_4 permutation: {p}")
+        tp = tuple(p)
+        if tp in seen:
+            raise AssertionError(f"Duplicate S_4 permutation: {p}")
+        seen.add(tp)
+    # Test exact Birkhoff closure on non-uniform rational simplex weights
+    ws = [Fraction(k + 1, 300) for k in range(24)]
+    assert sum(ws) == Fraction(1)
+    B = [[Fraction(0) for _ in range(4)] for _ in range(4)]
+    for wk, p in zip(ws, perms):
+        for i in range(4):
+            B[i][p[i]] += wk
+    for i in range(4):
+        if sum(B[i]) != Fraction(1) or sum(B[r][i] for r in range(4)) != Fraction(1):
+            raise AssertionError("BvN-24 convex combination failed Birkhoff check")
+
+    # 6. Dual-Newton 3x3 Cramer exact witness
+    dn = data["dual_newton_3x3_cramer"]
+    P_num = dn["col_stochastic_P_num"]
+    P_den = dn["col_stochastic_P_den"]
+    if P_den <= 0 or len(P_num) != 4 or any(len(r) != 4 for r in P_num):
+        raise AssertionError("Invalid Dual-Newton matrix P")
+    P_q = [[Fraction(P_num[i][j], P_den) for j in range(4)] for i in range(4)]
+    for j in range(4):
+        if sum(P_q[i][j] for i in range(4)) != Fraction(1):
+            raise AssertionError(f"Column {j} of P is not column-stochastic")
+    lam = parse_frac(dn["damping_lam"])
+    if lam <= 0:
+        raise AssertionError("Damping lam must be strictly positive")
+    r = [sum(P_q[i]) for i in range(4)]
+    g = [r[i] - Fraction(1) for i in range(3)]
+    h00 = r[0] - sum(P_q[0][j] ** 2 for j in range(4)) + lam
+    h11 = r[1] - sum(P_q[1][j] ** 2 for j in range(4)) + lam
+    h22 = r[2] - sum(P_q[2][j] ** 2 for j in range(4)) + lam
+    h01 = -sum(P_q[0][j] * P_q[1][j] for j in range(4))
+    h02 = -sum(P_q[0][j] * P_q[2][j] for j in range(4))
+    h12 = -sum(P_q[1][j] * P_q[2][j] for j in range(4))
+    # Verify exact 24-square identity on test vector x = (2, -3, 5)
+    x = [Fraction(2), Fraction(-3), Fraction(5), Fraction(0)]
+    q_hess = (
+        (h00 - lam) * x[0] * x[0] + (h11 - lam) * x[1] * x[1] + (h22 - lam) * x[2] * x[2]
+        + 2 * (h01 * x[0] * x[1] + h02 * x[0] * x[2] + h12 * x[1] * x[2])
+    )
+    q_24 = Fraction(0)
+    for j in range(4):
+        for a in range(4):
+            for b in range(a + 1, 4):
+                q_24 += P_q[a][j] * P_q[b][j] * (x[a] - x[b]) ** 2
+    if q_hess != q_24 or q_24 <= 0:
+        raise AssertionError("Dual-Newton 24-square Hessian identity failed")
+    c00 = h11 * h22 - h12 * h12
+    c01 = h02 * h12 - h01 * h22
+    c02 = h01 * h12 - h02 * h11
+    c11 = h00 * h22 - h02 * h02
+    c12 = h01 * h02 - h00 * h12
+    c22 = h00 * h11 - h01 * h01
+    det = h00 * c00 + h01 * c01 + h02 * c02
+    if det <= 0 or det != parse_frac(dn["det_exact"]):
+        raise AssertionError("Dual-Newton determinant mismatch")
+    du = [
+        qdiv(-(c00 * g[0] + c01 * g[1] + c02 * g[2]), det),
+        qdiv(-(c01 * g[0] + c11 * g[1] + c12 * g[2]), det),
+        qdiv(-(c02 * g[0] + c12 * g[1] + c22 * g[2]), det),
+    ]
+    if du != [parse_frac(p) for p in dn["step_du_exact"]]:
+        raise AssertionError("Dual-Newton Cramer step mismatch")
+    # Check H * du == -g
+    res = [
+        h00 * du[0] + h01 * du[1] + h02 * du[2] + g[0],
+        h01 * du[0] + h11 * du[1] + h12 * du[2] + g[1],
+        h02 * du[0] + h12 * du[1] + h22 * du[2] + g[2],
+    ]
+    if res != [Fraction(0), Fraction(0), Fraction(0)]:
+        raise AssertionError("Cramer residual non-zero")
+    desc = g[0] * du[0] + g[1] * du[1] + g[2] * du[2]
+    if desc >= 0 or desc != parse_frac(dn["directional_deriv_exact"]):
+        raise AssertionError("Dual-Newton strict descent failed")
+
+
+def main() -> None:
+    args = sys.argv[1:]
+    ast_check = "--ast-zero-float" in args
+    paths = [a for a in args if not a.startswith("--")]
+    cert_path = pathlib.Path(paths[0]) if paths else (
+        pathlib.Path(__file__).resolve().parents[2].joinpath("data", "mhc_certificates.json")
+    )
+    if ast_check:
+        check_ast_zero_float(pathlib.Path(__file__).resolve())
+    verify_certificates(cert_path)
+    print(f"PYTHON VERIFIER PASS (zero-float{' + AST audited' if ast_check else ''}): {cert_path}")
+
+
+if __name__ == "__main__":
+    main()

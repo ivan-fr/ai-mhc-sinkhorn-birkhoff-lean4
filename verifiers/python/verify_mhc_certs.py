@@ -308,6 +308,57 @@ def verify_certificates(cert_path: pathlib.Path) -> None:
     if not (seq_norm_sum ** 60 < parse_frac(bseq["composite_60layer_ub"])):
         raise AssertionError("BF16 sequential 60-layer contraction bound failed")
 
+    # 4b2. Model B2: full 4x4 fixed column-order sequential BF16 matrix (non-associative symmetry breaking)
+    b2 = hw["bf16_sequential_full_matrix_b2"]
+    va, vb = decode_bf16_pos("0x3f81"), decode_bf16_pos("0x3f93")
+    r2p = b2["row2_partial_sums_hex"]
+    r3p = b2["row3_partial_sums_hex"]
+    verify_bf16_pos_rne(vb + vb, r2p[0])
+    verify_bf16_pos_rne(decode_bf16_pos(r2p[0]) + va, r2p[1])
+    verify_bf16_pos_rne(decode_bf16_pos(r2p[1]) + vb, r2p[2])
+    verify_bf16_pos_rne(vb + vb, r3p[0])
+    verify_bf16_pos_rne(decode_bf16_pos(r3p[0]) + vb, r3p[1])
+    verify_bf16_pos_rne(decode_bf16_pos(r3p[1]) + va, r3p[2])
+    if b2["row_sums_hex"] != [ps[2], ps[2], r2p[2], r3p[2]]:
+        raise AssertionError("Model B2 row_sums_hex mismatch")
+    M_num = b2["matrix_num_over_1024"]
+    if len(M_num) != 4 or any(len(r) != 4 for r in M_num):
+        raise AssertionError("Model B2 matrix shape invalid")
+    # Independently verify each entry of M_num matches BF16 RNE quotient of circulant entry / row_sum
+    for i in range(4):
+        rs_val = decode_bf16_pos(b2["row_sums_hex"][i])
+        for j in range(4):
+            num_ij = va if i == j else vb
+            q_ij = qdiv(num_ij, rs_val)
+            # Check exact match with BF16 code whose value is M_num[i][j] / 1024
+            expected_frac = Fraction(M_num[i][j], 1024)
+            # Map M_num[i][j] back to exact BF16 code (231->0x3e67, 233->0x3e69, 264->0x3e84, 266->0x3e85)
+            code_map = {231: "0x3e67", 233: "0x3e69", 264: "0x3e84", 266: "0x3e85"}
+            if M_num[i][j] not in code_map or decode_bf16_pos(code_map[M_num[i][j]]) != expected_frac:
+                raise AssertionError(f"Model B2 unexpected entry {M_num[i][j]}")
+            verify_bf16_pos_rne(q_ij, code_map[M_num[i][j]])
+    # Exact 60th matrix power of integer matrix M_num (over 1024^60)
+    def int_matmul4(A, B):
+        return [[sum(A[r][k] * B[k][c] for k in range(4)) for c in range(4)] for r in range(4)]
+    P_int = [[1 if r == c else 0 for c in range(4)] for r in range(4)]
+    base_int = M_num
+    exp_rem = 60
+    while exp_rem > 0:
+        if exp_rem & 1:
+            P_int = int_matmul4(P_int, base_int)
+        exp_rem >>= 1
+        if exp_rem > 0:
+            base_int = int_matmul4(base_int, base_int)
+    d60 = 1024 ** 60
+    fwd_max = max(sum(P_int[r]) for r in range(4))
+    bwd_max = max(sum(P_int[r][c] for r in range(4)) for c in range(4))
+    fl, fh, fd = b2["fwd_60layer_bracket"]
+    bl, bh, bd = b2["bwd_60layer_bracket"]
+    if not (fl * d60 < fwd_max * fd < fh * d60):
+        raise AssertionError("Model B2 60-layer forward bracket failed")
+    if not (bl * d60 < bwd_max * bd < bh * d60):
+        raise AssertionError("Model B2 60-layer backward bracket failed")
+
     # 4c. Exact minimal BF16 underflow thresholds (FTZ Delta=88, IEEE gradual Delta=93)
     bfu = hw["bf16_exact_underflow_thresholds"]
     e_lb = parse_frac(bfu["e_rational_lb"])

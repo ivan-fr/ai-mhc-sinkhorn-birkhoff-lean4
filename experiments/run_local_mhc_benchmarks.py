@@ -86,7 +86,7 @@ def matpow_batch(M: np.ndarray, L: int) -> np.ndarray:
 
 
 def bvn24_batch(W: np.ndarray) -> np.ndarray:
-    """Zero-iteration exact Birkhoff-von Neumann projection over S_4 (shape (..., 24) -> (..., 4, 4))."""
+    """Zero-iteration exact Birkhoff-von Neumann parametrization over S_4 (shape (..., 24) -> (..., 4, 4))."""
     mx = np.max(W, axis=-1, keepdims=True)
     ex = np.exp(W - mx)
     alpha = ex / np.sum(ex, axis=-1, keepdims=True)
@@ -211,7 +211,7 @@ def fp8_e4m3fn_rne(x: np.ndarray) -> np.ndarray:
 
 
 def run_all():
-    results = {"schema_version": "1.0.0"}
+    results = {"schema_version": "1.0.2"}
     t_steps = list(range(1, 51))
 
     # ==================== Experiment 1: Contraction vs O(1/t) Phase Transition ====================
@@ -366,7 +366,7 @@ def run_all():
     fig.savefig(FIG_DIR / "fig2_sinkhorn20_blowup.pdf")
     plt.close(fig)
 
-    # ==================== Experiment 3: Bit-Exact BF16 Drift & FP8 Underflow Trap ====================
+    # ==================== Experiment 3: Bit-Exact BF16 Drift (Models A, B1, B2, C) & FP8 Underflow Trap ====================
     # Symmetric circulant matrix with row [0x3f81, 0x3f93, 0x3f93, 0x3f93]
     a_bf = np.uint32(0x3F81 << 16).view(np.float32)
     b_bf = np.uint32(0x3F93 << 16).view(np.float32)
@@ -374,12 +374,46 @@ def run_all():
                         [b_bf, a_bf, b_bf, b_bf],
                         [b_bf, b_bf, a_bf, b_bf],
                         [b_bf, b_bf, b_bf, a_bf]], dtype=np.float32)
-    s_bf = bf16_rne_f32(np.sum(M_bf_in, axis=-1, keepdims=True))
-    M_bf_norm = bf16_rne_f32(M_bf_in / s_bf).astype(np.float64)
-    # Compare exact row sum = 1031/1024 = 1.0068359375
-    bf16_fwd_curve = [float((1031.0 / 1024.0) ** L) for L in depths]
-    bf16_exact_mat_curve = depth_curve(M_bf_norm)
-    assert abs(bf16_fwd_curve[-1] - bf16_exact_mat_curve[-1]) < 1e-12
+    # Model A: exact/FP32 row sum rounded once to BF16 RNE, then BF16 RNE division
+    s_bf_A = bf16_rne_f32(np.sum(M_bf_in, axis=-1, keepdims=True))
+    M_bf_A = bf16_rne_f32(M_bf_in / s_bf_A).astype(np.float64)
+    bf16_model_a_curve = [float((1031.0 / 1024.0) ** L) for L in depths]
+    bf16_exact_mat_curve = depth_curve(M_bf_A)
+    assert abs(bf16_model_a_curve[-1] - bf16_exact_mat_curve[-1]) < 1e-12
+
+    # Model B1: diagonal-first sequential BF16 RNE sum (every row starts with a_bf = 0x3f81)
+    s_diag_first = bf16_rne_f32(bf16_rne_f32(bf16_rne_f32(a_bf + b_bf) + b_bf) + b_bf)
+    M_bf_B1 = bf16_rne_f32(M_bf_in / s_diag_first).astype(np.float64)
+    bf16_model_b1_curve = [float((1023.0 / 1024.0) ** L) for L in depths]
+    assert abs(bf16_model_b1_curve[-1] - depth_curve(M_bf_B1)[-1]) < 1e-12
+
+    # Model B2: fixed left-to-right column-order sequential BF16 RNE sum on the 4x4 circulant matrix
+    s_bf_B2 = np.zeros((4, 1), dtype=np.float32)
+    for i in range(4):
+        acc = M_bf_in[i, 0]
+        for j in range(1, 4):
+            acc = bf16_rne_f32(acc + M_bf_in[i, j])
+        s_bf_B2[i, 0] = acc
+    M_bf_B2 = bf16_rne_f32(M_bf_in / s_bf_B2).astype(np.float64)
+    expected_B2_num = np.array([
+        [231, 264, 264, 264],
+        [264, 231, 264, 264],
+        [264, 264, 231, 264],
+        [266, 266, 266, 233],
+    ], dtype=np.float64)
+    assert np.all(M_bf_B2 * 1024.0 == expected_B2_num), (M_bf_B2 * 1024.0)
+    bf16_model_b2_fwd_curve, bf16_model_b2_bwd_curve = [], []
+    cur_b2 = np.eye(4, dtype=np.float64)
+    for _ in depths:
+        cur_b2 = cur_b2 @ M_bf_B2
+        bf16_model_b2_fwd_curve.append(float(amax_fwd_batch(cur_b2)))
+        bf16_model_b2_bwd_curve.append(float(amax_bwd_batch(cur_b2)))
+
+    # Model C: FP32 unrounded sum + FP32 RNE division (exact rational sum = 33554431/33554432)
+    s_fp32 = np.sum(M_bf_in, axis=-1, keepdims=True)
+    M_fp32_C = (M_bf_in / s_fp32).astype(np.float64)
+    fp32_exact_row_sum = float(np.sum(M_fp32_C[0]))
+    assert abs(fp32_exact_row_sum - (33554431.0 / 33554432.0)) < 1e-15
 
     # FP8 E4M3FN Delta=7 trap vs FP64 on A_adv(Delta=7): rows 0..2 = [0, -7, -7, -7], row 3 = [0, 0, 0, 0]
     H_trap = np.array([[0.0, -7.0, -7.0, -7.0],
@@ -400,24 +434,42 @@ def run_all():
 
     results["exp3_hardware_precision"] = {
         "bf16_row_sum_exact": 1031.0 / 1024.0,
-        "bf16_60layer_gain": bf16_fwd_curve[-1],
+        "bf16_60layer_gain": bf16_model_a_curve[-1],
+        "bf16_model_b1_row_sum_exact": 1023.0 / 1024.0,
+        "bf16_model_b1_60layer_gain": bf16_model_b1_curve[-1],
+        "bf16_model_b2_row_sums": [float(x) for x in np.sum(M_bf_B2, axis=-1)],
+        "bf16_model_b2_60layer_fwd": bf16_model_b2_fwd_curve[-1],
+        "bf16_model_b2_60layer_bwd": bf16_model_b2_bwd_curve[-1],
+        "fp32_model_c_exact_row_sum": fp32_exact_row_sum,
         "fp8_delta7_flushed_zeros": int(np.sum(M_fp8[:3, 1:] == 0.0)),
         "fp8_delta7_t20_bwd": trap_fp8[19],
         "fp64_delta7_t20_bwd": trap_fp64[19],
     }
 
     fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(10.5, 4.0))
-    ax1.plot(depths, bf16_fwd_curve, "-", lw=2.2, color="#d62728",
-             label=r"BF16 RNE row-norm: $(1031/1024)^L$")
-    ax1.axhline(1.0, color="#2ca02c", ls="--", lw=1.8, label=r"FP32 / exact doubly stochastic ($=1.0$)")
-    ax1.scatter([60], [bf16_fwd_curve[-1]], color="#d62728", s=40, zorder=5)
-    ax1.annotate(f"{bf16_fwd_curve[-1]:.4f} (> 1.50)", xy=(60, bf16_fwd_curve[-1]),
-                 xytext=(42, 1.43), arrowprops=dict(arrowstyle="->", lw=1.0), fontsize=8.8)
-    ax1.set_xlabel("Network depth $L$ (layers)")
-    ax1.set_ylabel(r"Forward & backward Amax gain $\|(H_{\mathrm{bf16}})^L\|$")
-    ax1.set_title("Benign Symmetric Circulant BF16 Row-Norm Drift")
-    ax1.set_ylim(0.95, 1.58)
-    ax1.legend(loc="upper left", frameon=True, framealpha=0.92)
+    ax1.plot(depths, bf16_model_a_curve, "-", lw=2.2, color="#d62728",
+             label=r"Model A (FP32 sum $\to$ BF16): $1.5050\times$")
+    ax1.plot(depths, bf16_model_b2_fwd_curve, "-.", lw=2.0, color="#9467bd",
+             label=r"Model B2 (fixed-order seq. BF16, fwd): $1.0663\times$")
+    ax1.plot(depths, bf16_model_b2_bwd_curve, ":", lw=2.0, color="#1f77b4",
+             label=r"Model B2 (fixed-order seq. BF16, bwd): $1.0603\times$")
+    ax1.axhline(1.0, color="#2ca02c", ls="--", lw=1.6, label=r"Model C (FP32 sum/div): $\approx 1.0000\times$")
+    ax1.plot(depths, bf16_model_b1_curve, "-", lw=1.9, color="#ff7f0e",
+             label=r"Model B1 (diag-first seq. BF16): $0.9431\times$")
+    ax1.scatter([60], [bf16_model_a_curve[-1]], color="#d62728", s=36, zorder=5)
+    ax1.scatter([60], [bf16_model_b2_fwd_curve[-1]], color="#9467bd", s=32, zorder=5)
+    ax1.scatter([60], [bf16_model_b1_curve[-1]], color="#ff7f0e", s=32, zorder=5)
+    ax1.annotate(f"{bf16_model_a_curve[-1]:.4f}", xy=(60, bf16_model_a_curve[-1]),
+                 xytext=(48, 1.46), arrowprops=dict(arrowstyle="->", lw=0.9), fontsize=8.4, color="#d62728")
+    ax1.annotate(f"{bf16_model_b2_fwd_curve[-1]:.4f}", xy=(60, bf16_model_b2_fwd_curve[-1]),
+                 xytext=(46, 1.13), arrowprops=dict(arrowstyle="->", lw=0.9), fontsize=8.4, color="#9467bd")
+    ax1.annotate(f"{bf16_model_b1_curve[-1]:.4f}", xy=(60, bf16_model_b1_curve[-1]),
+                 xytext=(46, 0.905), arrowprops=dict(arrowstyle="->", lw=0.9), fontsize=8.4, color="#cc6600")
+    ax1.set_xlabel("Network depth $L$ (identical $\\mathcal{T}_r$-normalized layers)")
+    ax1.set_ylabel(r"Exact $L$-layer Amax gain $\|(H_{\mathrm{bf16}})^L\|$")
+    ax1.set_title("Benign Circulant BF16 Drift: Order Sensitivity")
+    ax1.set_ylim(0.88, 1.58)
+    ax1.legend(loc="upper left", fontsize=7.5, frameon=True, framealpha=0.94)
 
     ax2.plot(t_trap, trap_fp8, "-", lw=2.2, color="#d62728", label=r"FP8 E4M3FN ($\Delta=7$): trapped $> 3.0$")
     ax2.plot(t_trap, trap_fp64, "--", lw=2.0, color="#1f77b4", label=r"FP64 ($\Delta=7$): converges toward $1.0$")

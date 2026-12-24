@@ -262,6 +262,25 @@ function main()
     @assert sum(so) == parse_rat(bseq["normalized_row_sum_exact"])
     @assert sum(so)^60 < parse_rat(bseq["composite_60layer_ub"])
 
+    b2 = hw["bf16_sequential_full_matrix_b2"]
+    va, vb = decode_bf16_pos("0x3f81"), decode_bf16_pos("0x3f93")
+    r2p, r3p = b2["row2_partial_sums_hex"], b2["row3_partial_sums_hex"]
+    verify_bf16_rne(vb + vb, r2p[1]); verify_bf16_rne(decode_bf16_pos(r2p[1]) + va, r2p[2]); verify_bf16_rne(decode_bf16_pos(r2p[2]) + vb, r2p[3])
+    verify_bf16_rne(vb + vb, r3p[1]); verify_bf16_rne(decode_bf16_pos(r3p[1]) + vb, r3p[2]); verify_bf16_rne(decode_bf16_pos(r3p[2]) + va, r3p[3])
+    @assert b2["row_sums_hex"] == [ps[3], ps[3], r2p[3], r3p[3]]
+    M_b2 = [Rational{BigInt}(b2["matrix_num_over_1024"][i][j], 1024) for i in 1:4, j in 1:4]
+    code_map = Dict(BigInt(231) => "0x3e67", BigInt(233) => "0x3e69", BigInt(264) => "0x3e84", BigInt(266) => "0x3e85")
+    for i in 1:4, j in 1:4
+        rs_v = decode_bf16_pos(b2["row_sums_hex"][i])
+        verify_bf16_rne((i == j ? va : vb) // rs_v, code_map[b2["matrix_num_over_1024"][i][j]])
+    end
+    P60_b2 = M_b2^60
+    fwd60 = maximum(sum(P60_b2[i, :]) for i in 1:4)
+    bwd60 = maximum(sum(P60_b2[:, j]) for j in 1:4)
+    fb, bb = b2["fwd_60layer_bracket"], b2["bwd_60layer_bracket"]
+    @assert (fb[1] // fb[3]) < fwd60 < (fb[2] // fb[3])
+    @assert (bb[1] // bb[3]) < bwd60 < (bb[2] // bb[3])
+
     bfu = hw["bf16_exact_underflow_thresholds"]
     elb = parse_rat(bfu["e_rational_lb"])
     eub = parse_rat(bfu["e_rational_ub"])

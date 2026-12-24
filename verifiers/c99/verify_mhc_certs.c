@@ -885,6 +885,124 @@ int main(int argc, char **argv) {
             }
         }
 
+        /* 4b3. Model B2: full 4x4 fixed column-order sequential BF16 matrix (non-associativity) */
+        {
+            const JVal *b2 = obj_get(hw, "bf16_sequential_full_matrix_b2");
+            const JVal *r2p = obj_get(b2, "row2_partial_sums_hex");
+            const JVal *r3p = obj_get(b2, "row3_partial_sums_hex");
+            const JVal *rsh = obj_get(b2, "row_sums_hex");
+            const JVal *mn = obj_get(b2, "matrix_num_over_1024");
+            const JVal *fb = obj_get(b2, "fwd_60layer_bracket");
+            const JVal *bb = obj_get(b2, "bwd_60layer_bracket");
+            BigU vaN, vaD, vbN, vbD, sN, sD, pN, pD, tN, tD;
+            uint32_t c2[3], c3[3], rs_codes[4];
+            uint64_t Mnum[4][4];
+            int r2i, c2j, step;
+            if (!b2 || !r2p || r2p->len != 3 || !r3p || r3p->len != 3 || !rsh || rsh->len != 4 ||
+                !mn || mn->len != 4 || !fb || fb->len != 3 || !bb || bb->len != 3)
+                return fail("b2 schema");
+            decode_bf16_pos(0x3F81u, &vaN, &vaD);
+            decode_bf16_pos(0x3F93u, &vbN, &vbD);
+            for (r2i = 0; r2i < 3; ++r2i) {
+                if (!parse_hex_u32(r2p->items[r2i], &c2[r2i])) return fail("b2 r2p");
+                if (!parse_hex_u32(r3p->items[r2i], &c3[r2i])) return fail("b2 r3p");
+            }
+            /* Row 2: b+b -> c2[0], +a -> c2[1], +b -> c2[2] */
+            rat_add(&sN, &sD, &vbN, &vbD, &vbN, &vbD);
+            if (!check_bf16_rne(&sN, &sD, c2[0])) return fail("b2 r2 s0");
+            decode_bf16_pos(c2[0], &pN, &pD);
+            rat_add(&sN, &sD, &pN, &pD, &vaN, &vaD);
+            if (!check_bf16_rne(&sN, &sD, c2[1])) return fail("b2 r2 s1");
+            decode_bf16_pos(c2[1], &pN, &pD);
+            rat_add(&sN, &sD, &pN, &pD, &vbN, &vbD);
+            if (!check_bf16_rne(&sN, &sD, c2[2])) return fail("b2 r2 s2");
+            /* Row 3: b+b -> c3[0], +b -> c3[1], +a -> c3[2] */
+            rat_add(&sN, &sD, &vbN, &vbD, &vbN, &vbD);
+            if (!check_bf16_rne(&sN, &sD, c3[0])) return fail("b2 r3 s0");
+            decode_bf16_pos(c3[0], &pN, &pD);
+            rat_add(&sN, &sD, &pN, &pD, &vbN, &vbD);
+            if (!check_bf16_rne(&sN, &sD, c3[1])) return fail("b2 r3 s1");
+            decode_bf16_pos(c3[1], &pN, &pD);
+            rat_add(&sN, &sD, &pN, &pD, &vaN, &vaD);
+            if (!check_bf16_rne(&sN, &sD, c3[2])) return fail("b2 r3 s2");
+            for (r2i = 0; r2i < 4; ++r2i) {
+                if (!parse_hex_u32(rsh->items[r2i], &rs_codes[r2i])) return fail("b2 rsh");
+            }
+            if (rs_codes[0] != 0x408Fu || rs_codes[1] != 0x408Fu ||
+                rs_codes[2] != c2[2] || rs_codes[3] != c3[2]) return fail("b2 rs_codes");
+            for (r2i = 0; r2i < 4; ++r2i) {
+                const JVal *rowv = mn->items[r2i];
+                if (!rowv || rowv->kind != J_ARR || rowv->len != 4) return fail("b2 row");
+                decode_bf16_pos(rs_codes[r2i], &pN, &pD);
+                for (c2j = 0; c2j < 4; ++c2j) {
+                    uint32_t expected_code = 0;
+                    BigU qN, qD;
+                    if (!j_to_u64(rowv->items[c2j], &Mnum[r2i][c2j])) return fail("b2 entry");
+                    if (Mnum[r2i][c2j] == 231u) expected_code = 0x3E67u;
+                    else if (Mnum[r2i][c2j] == 233u) expected_code = 0x3E69u;
+                    else if (Mnum[r2i][c2j] == 264u) expected_code = 0x3E84u;
+                    else if (Mnum[r2i][c2j] == 266u) expected_code = 0x3E85u;
+                    else return fail("b2 unexpected entry");
+                    big_mul(&qN, (r2i == c2j) ? &vaN : &vbN, &pD);
+                    big_mul(&qD, (r2i == c2j) ? &vaD : &vbD, &pN);
+                    if (!check_bf16_rne(&qN, &qD, expected_code)) return fail("b2 quot RNE");
+                }
+            }
+            /* Compute exact 60th integer matrix power using BigU */
+            {
+                BigU P[4][4], T[4][4], d60, fwdMax, bwdMax, flB, fhB, fdB, blB, bhB, bdB, lhs2, rhs2;
+                uint64_t fl = 0, fh = 0, fd = 0, bl = 0, bh = 0, bd = 0;
+                for (r2i = 0; r2i < 4; ++r2i)
+                    for (c2j = 0; c2j < 4; ++c2j)
+                        big_from_u64(&P[r2i][c2j], (r2i == c2j) ? 1u : 0u);
+                for (step = 0; step < 60; ++step) {
+                    int k3;
+                    for (r2i = 0; r2i < 4; ++r2i) {
+                        for (c2j = 0; c2j < 4; ++c2j) {
+                            BigU accB, prodB;
+                            big_zero(&accB);
+                            for (k3 = 0; k3 < 4; ++k3) {
+                                if (big_mul_u32(&prodB, &P[r2i][k3], (uint32_t)Mnum[k3][c2j])) return fail("b2 mul");
+                                if (big_add(&accB, &accB, &prodB)) return fail("b2 add");
+                            }
+                            T[r2i][c2j] = accB;
+                        }
+                    }
+                    for (r2i = 0; r2i < 4; ++r2i)
+                        for (c2j = 0; c2j < 4; ++c2j)
+                            P[r2i][c2j] = T[r2i][c2j];
+                }
+                big_zero(&fwdMax); big_zero(&bwdMax);
+                for (r2i = 0; r2i < 4; ++r2i) {
+                    BigU rsB, csB;
+                    big_zero(&rsB); big_zero(&csB);
+                    for (c2j = 0; c2j < 4; ++c2j) {
+                        big_add(&rsB, &rsB, &P[r2i][c2j]);
+                        big_add(&csB, &csB, &P[c2j][r2i]);
+                    }
+                    if (big_cmp(&rsB, &fwdMax) > 0) fwdMax = rsB;
+                    if (big_cmp(&csB, &bwdMax) > 0) bwdMax = csB;
+                }
+                big_from_u64(&d60, 1u);
+                big_shl_bits(&d60, 600); /* 1024^60 = 2^600 */
+                if (!j_to_u64(fb->items[0], &fl) || !j_to_u64(fb->items[1], &fh) || !j_to_u64(fb->items[2], &fd))
+                    return fail("b2 fb");
+                if (!j_to_u64(bb->items[0], &bl) || !j_to_u64(bb->items[1], &bh) || !j_to_u64(bb->items[2], &bd))
+                    return fail("b2 bb");
+                big_from_u64(&flB, fl); big_from_u64(&fhB, fh); big_from_u64(&fdB, fd);
+                big_from_u64(&blB, bl); big_from_u64(&bhB, bh); big_from_u64(&bdB, bd);
+                if (big_mul(&lhs2, &flB, &d60) || big_mul(&rhs2, &fwdMax, &fdB) || big_cmp(&lhs2, &rhs2) >= 0)
+                    return fail("b2 fwd lo");
+                if (big_mul(&lhs2, &fwdMax, &fdB) || big_mul(&rhs2, &fhB, &d60) || big_cmp(&lhs2, &rhs2) >= 0)
+                    return fail("b2 fwd hi");
+                if (big_mul(&lhs2, &blB, &d60) || big_mul(&rhs2, &bwdMax, &bdB) || big_cmp(&lhs2, &rhs2) >= 0)
+                    return fail("b2 bwd lo");
+                if (big_mul(&lhs2, &bwdMax, &bdB) || big_mul(&rhs2, &bhB, &d60) || big_cmp(&lhs2, &rhs2) >= 0)
+                    return fail("b2 bwd hi");
+                (void)tN; (void)tD;
+            }
+        }
+
         /* 4c. Exact minimal BF16 underflow thresholds: FTZ Delta=88/87, IEEE gradual Delta=93/92 */
         {
             const JVal *bfu = obj_get(hw, "bf16_exact_underflow_thresholds");

@@ -1,4 +1,4 @@
-name: Verify mHC Lean 4 Proofs, Zero-Float Certificates & CPU Benchmarks (v1.0.1)
+name: Verify mHC Lean 4 Proofs, Zero-Float Certificates & CPU Benchmarks (v1.0.2)
 
 on:
   push:
@@ -121,7 +121,7 @@ jobs:
           PY
 
   zero-float-verifiers-and-tamper:
-    name: Zero-Float Python / ISO C99 / Julia Verifiers & 16-Case Tamper Suite
+    name: Zero-Float Python / ISO C99 / Julia Verifiers & 18-Case Tamper Suite
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -150,7 +150,7 @@ jobs:
       - name: Pure Julia Rational{BigInt} verifier
         run: julia verifiers/julia/verify_mhc_certs.jl
 
-      - name: 16-case negative tamper suite (Python + ISO C99)
+      - name: 18-case negative tamper suite (Python + ISO C99)
         run: python3 verifiers/python/test_negative_tamper.py
 
   cpu-benchmark-reproducibility:
@@ -174,16 +174,62 @@ jobs:
           import json, math
           ref = json.loads(open('/tmp/ref_cpu.json').read())
           cur = json.loads(open('data/mhc_cpu_empirical.json').read())
-          for k in ['exp1_contraction_vs_subexp', 'exp3_hardware_precision', 'exp4_adversarial_b4_20']:
-              assert ref[k].keys() == cur[k].keys()
-          for r1, r2 in zip(ref['exp2_exhaustive_65536_corners'], cur['exp2_exhaustive_65536_corners']):
-              assert math.isclose(r1['max_1layer_bwd'], r2['max_1layer_bwd'], rel_tol=1e-12)
-              assert math.isclose(r1['max_60layer_bwd'], r2['max_60layer_bwd'], rel_tol=1e-12)
-          for p1, p2 in zip(ref['exp4_pareto_32k'], cur['exp4_pareto_32k']):
+          assert ref.keys() == cur.keys(), (ref.keys(), cur.keys())
+
+          # Exp 1: exact numeric comparison of all t=20 contraction & witness values
+          t1_ref = ref['exp1_contraction_vs_subexp']['t_20']
+          t1_cur = cur['exp1_contraction_vs_subexp']['t_20']
+          assert t1_ref.keys() == t1_cur.keys()
+          for k, v in t1_ref.items():
+              assert math.isclose(v, t1_cur[k], rel_tol=1e-12, abs_tol=1e-15), (k, v, t1_cur[k])
+
+          # Exp 2: exact list length, masks, and numeric values across all 7 spreads
+          c_ref = ref['exp2_exhaustive_65536_corners']
+          c_cur = cur['exp2_exhaustive_65536_corners']
+          assert len(c_ref) == len(c_cur) == 7
+          for r1, r2 in zip(c_ref, c_cur):
+              assert r1.keys() == r2.keys()
+              assert r1['B'] == r2['B'] and r1['Delta'] == r2['Delta']
+              assert r1['mask_1layer_hex'] == r2['mask_1layer_hex']
+              assert r1['mask_60layer_hex'] == r2['mask_60layer_hex']
+              for fld in ['max_1layer_bwd', 'max_60layer_bwd', 'mask_60layer_1layer_bwd']:
+                  assert math.isclose(r1[fld], r2[fld], rel_tol=1e-12, abs_tol=1e-15), (r1['Delta'], fld)
+
+          # Exp 3: exact hardware precision values including 4-row BF16 Model B2 regression
+          h_ref = ref['exp3_hardware_precision']
+          h_cur = cur['exp3_hardware_precision']
+          assert h_ref.keys() == h_cur.keys()
+          for k, v in h_ref.items():
+              if isinstance(v, list):
+                  assert len(v) == len(h_cur[k]) == 4
+                  for a, b in zip(v, h_cur[k]):
+                      assert math.isclose(a, b, rel_tol=1e-12, abs_tol=1e-15), (k, v, h_cur[k])
+              else:
+                  assert math.isclose(v, h_cur[k], rel_tol=1e-12, abs_tol=1e-15), (k, v, h_cur[k])
+          assert h_cur['bf16_model_b2_row_sums'] == [1023/1024, 1023/1024, 1023/1024, 1031/1024]
+          assert 1.066327 < h_cur['bf16_model_b2_60layer_fwd'] < 1.066328
+          assert 1.060314 < h_cur['bf16_model_b2_60layer_bwd'] < 1.060315
+          assert math.isclose(h_cur['fp32_model_c_exact_row_sum'], 33554431/33554432, rel_tol=1e-15)
+
+          # Exp 4: Pareto benchmark (exact list length, method order, values; isolate timings)
+          p_ref = ref['exp4_pareto_32k']
+          p_cur = cur['exp4_pareto_32k']
+          assert len(p_ref) == len(p_cur) == 8
+          for p1, p2 in zip(p_ref, p_cur):
+              assert p1.keys() == p2.keys()
               assert p1['method'] == p2['method']
+              assert p1['n_matrices'] == p2['n_matrices'] == 32768
+              assert p2['time_ms_median'] > 0.0
               for fld in ['err_median', 'err_p95', 'err_p99', 'err_max']:
                   assert math.isclose(p1[fld], p2[fld], rel_tol=2e-2, abs_tol=1e-12), (p1['method'], fld, p1[fld], p2[fld])
               for fld in ['bwd_60layer_p99_4k', 'bwd_60layer_max_4k']:
                   assert math.isclose(p1[fld], p2[fld], rel_tol=1e-6, abs_tol=1e-12), (p1['method'], fld, p1[fld], p2[fld])
-          print("CPU benchmark deterministic reproduction: PASS (cross-platform values verified)")
+
+          # Exp 4 adversarial B4(2^-20) exact values
+          a_ref = ref['exp4_adversarial_b4_20']
+          a_cur = cur['exp4_adversarial_b4_20']
+          assert a_ref.keys() == a_cur.keys()
+          for k, v in a_ref.items():
+              assert math.isclose(v, a_cur[k], rel_tol=1e-9, abs_tol=1e-12), (k, v, a_cur[k])
+          print("CPU benchmark deterministic reproduction: PASS (all 4 experiments + BF16 Model B2 verified)")
           PY

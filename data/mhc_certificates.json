@@ -1,5 +1,5 @@
 {
-  "schema_version": "1.0.1",
+  "schema_version": "1.0.2",
   "paper": "Exact Birkhoff-Sinkhorn Contraction, Hardware Drift Counterexamples, and Zero-Iteration Birkhoff-von Neumann Parametrization for DeepSeek mHC",
   "reference_spec": {
     "source": "arXiv:2512.24880v2",
@@ -605,6 +605,32 @@
         9431,
         10000
       ]
+    },
+    "bf16_sequential_full_matrix_b2": {
+      "row2_partial_sums_hex": [
+        "0x4013",
+        "0x4054",
+        "0x408f"
+      ],
+      "row3_partial_sums_hex": [
+        "0x4013",
+        "0x405c",
+        "0x408e"
+      ],
+      "row_sums_hex": [
+        "0x408f",
+        "0x408f",
+        "0x408f",
+        "0x408e"
+      ],
+      "matrix_num_over_1024": [
+        [231, 264, 264, 264],
+        [264, 231, 264, 264],
+        [264, 264, 231, 264],
+        [266, 266, 266, 233]
+      ],
+      "fwd_60layer_bracket": [1066327, 1066328, 1000000],
+      "bwd_60layer_bracket": [1060314, 1060315, 1000000]
     },
     "bf16_exact_underflow_thresholds": {
       "e_rational_lb": [

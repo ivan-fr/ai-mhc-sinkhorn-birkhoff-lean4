@@ -1,7 +1,7 @@
 import MHCCert
 
 /-!
-# Axiom Audit — 100% Coverage of All 271 Public Theorems Across 6 Modules
+# Axiom Audit — 100% Coverage of All 277 Public Theorems Across 6 Modules
 
 Verifies that every public theorem in `MHCCert` depends ONLY on Lean 4's standard
 axioms (`propext`, `Quot.sound`, `Classical.choice` where applicable), with zero
@@ -262,7 +262,7 @@ axioms (`propext`, `Quot.sound`, `Classical.choice` where applicable), with zero
 #print axioms MHCCert.cramer3_solves_exact
 #print axioms MHCCert.cramer3_newton_strict_descent
 
--- HardwarePrecision (27 public theorems)
+-- HardwarePrecision (33 public theorems)
 #print axioms MHCCert.bf16_0x3f81_val
 #print axioms MHCCert.bf16_0x3f93_val
 #print axioms MHCCert.bf16_0x408e_val
@@ -276,6 +276,12 @@ axioms (`propext`, `Quot.sound`, `Classical.choice` where applicable), with zero
 #print axioms MHCCert.bf16_seq_quotients_rne
 #print axioms MHCCert.bf16_seq_row_norm_sum_eq
 #print axioms MHCCert.bf16_seq_60layer_contraction
+#print axioms MHCCert.bf16_seq_row2_sum_rne
+#print axioms MHCCert.bf16_seq_row3_sum_rne
+#print axioms MHCCert.bf16SeqMat4_pow_rowSum
+#print axioms MHCCert.bf16SeqMat4_pow_colSum
+#print axioms MHCCert.bf16SeqMat4_60layer_fwd_amplification
+#print axioms MHCCert.bf16SeqMat4_60layer_bwd_amplification
 #print axioms MHCCert.fp8_e4m3fn_min_pos_eq
 #print axioms MHCCert.bf16_min_normal_eq
 #print axioms MHCCert.bf16_min_subnormal_eq

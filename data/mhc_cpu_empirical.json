@@ -1,5 +1,5 @@
 {
-  "schema_version": "1.0.0",
+  "schema_version": "1.0.2",
   "exp1_contraction_vs_subexp": {
     "t_20": {
       "bb_k4_ub": 1.0000000066837476,
@@ -82,6 +82,17 @@
   "exp3_hardware_precision": {
     "bf16_row_sum_exact": 1.0068359375,
     "bf16_60layer_gain": 1.5049515500884858,
+    "bf16_model_b1_row_sum_exact": 0.9990234375,
+    "bf16_model_b1_60layer_gain": 0.9430628223752859,
+    "bf16_model_b2_row_sums": [
+      0.9990234375,
+      0.9990234375,
+      0.9990234375,
+      1.0068359375
+    ],
+    "bf16_model_b2_60layer_fwd": 1.0663271950750395,
+    "bf16_model_b2_60layer_bwd": 1.0603140717945405,
+    "fp32_model_c_exact_row_sum": 0.9999999701976776,
     "fp8_delta7_flushed_zeros": 9,
     "fp8_delta7_t20_bwd": 3.0,
     "fp64_delta7_t20_bwd": 1.0
@@ -90,7 +101,7 @@
     {
       "method": "Sinkhorn-5",
       "n_matrices": 32768,
-      "time_ms_median": 14.022291999935987,
+      "time_ms_median": 14.243875000829576,
       "err_median": 0.0856413803028121,
       "err_p95": 0.3035160994603109,
       "err_p99": 0.5312246779784437,
@@ -101,7 +112,7 @@
     {
       "method": "Sinkhorn-10",
       "n_matrices": 32768,
-      "time_ms_median": 25.592916999812587,
+      "time_ms_median": 28.262250001716893,
       "err_median": 0.025592582699759392,
       "err_p95": 0.08951181217524111,
       "err_p99": 0.1252513085792834,
@@ -112,7 +123,7 @@
     {
       "method": "Sinkhorn-20 (mHC)",
       "n_matrices": 32768,
-      "time_ms_median": 49.59712500021851,
+      "time_ms_median": 51.295749999553664,
       "err_median": 0.0049133751106660295,
       "err_p95": 0.03425039335419477,
       "err_p99": 0.045568327725946774,
@@ -123,7 +134,7 @@
     {
       "method": "Sinkhorn-50",
       "n_matrices": 32768,
-      "time_ms_median": 122.19804199958162,
+      "time_ms_median": 126.3129580001987,
       "err_median": 9.486915106138305e-05,
       "err_p95": 0.010125837525437541,
       "err_p99": 0.014698138943492277,
@@ -134,7 +145,7 @@
     {
       "method": "Cramer-Newton-4",
       "n_matrices": 32768,
-      "time_ms_median": 83.0257920006261,
+      "time_ms_median": 86.32795800076565,
       "err_median": 1.9785536542471505e-09,
       "err_p95": 0.0008740457968416357,
       "err_p99": 0.011208513264828761,
@@ -145,7 +156,7 @@
     {
       "method": "Cramer-Newton-6",
       "n_matrices": 32768,
-      "time_ms_median": 125.87687500126776,
+      "time_ms_median": 141.80016699901898,
       "err_median": 2.220446049250313e-16,
       "err_p95": 3.7215567294523905e-10,
       "err_p99": 1.103084600031487e-06,
@@ -156,7 +167,7 @@
     {
       "method": "Hybrid-CN6+1",
       "n_matrices": 32768,
-      "time_ms_median": 128.98158299867646,
+      "time_ms_median": 131.57541699911235,
       "err_median": 2.220446049250313e-16,
       "err_p95": 2.806284982170824e-10,
       "err_p99": 8.243705483001987e-07,
@@ -167,7 +178,7 @@
     {
       "method": "BvN-24 (0-iter)",
       "n_matrices": 32768,
-      "time_ms_median": 2.5787919985305052,
+      "time_ms_median": 2.7460420023999177,
       "err_median": 0.0,
       "err_p95": 2.220446049250313e-16,
       "err_p99": 4.440892098500626e-16,

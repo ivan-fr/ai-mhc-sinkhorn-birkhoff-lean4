@@ -7,15 +7,18 @@ import MHCCert.SinkhornExact
 Proves unconditionally over ANY `OrderedField K`:
 1. Exact IEEE-754 `bfloat16` decoder `bf16PosValQ` (normals `≥ 2^{-126}` and subnormals down to `2^{-133}`)
    and `FP8 E4M3FN` decoder `fp8E4M3FNPosValQ` (subnormals down to `2^{-9}`).
-2. **Benign `bfloat16` Row-Normalization Drift vs. Sequential Accumulation Contrast:**
-   On the benign positive `bfloat16` row `[0x3f81, 0x3f93, 0x3f93, 0x3f93]` (`[129/128, 147/128, ...]`,
-   condition ratio `147/129 ≈ 1.14`), for a single `T_r` normalization step:
-   - *Model A (exact/FP32 row sum rounded once to BF16 RNE → BF16 division):* sum rounds tie-to-even to
-     `0x408e = 71/16`, quotients round to `[0x3e69, 0x3e85, 0x3e85, 0x3e85]` with exact row sum
-     `1031 / 1024 > 1`, yielding `(1031/1024)^60 > 15049/10000` over 60 identical layers.
-   - *Model B (sequential left-to-right BF16 accumulation → BF16 division):* partial sums round to
-     `0x400a -> 0x4054 -> 0x408f = 143/32`, quotients round to `[0x3e67, 0x3e84, 0x3e84, 0x3e84]` with
-     exact row sum `1023 / 1024 < 1`, yielding `(1023/1024)^60 < 9431/10000` (contraction drift).
+2. **Benign `bfloat16` Row-Normalization Drift, Non-Associativity & Symmetry Breaking:**
+   On the benign symmetric circulant `bfloat16` matrix with diagonal `0x3f81` (`129/128`) and off-diagonal
+   `0x3f93` (`147/128`, condition ratio `147/129 ≈ 1.14`), for a single `T_r` normalization step:
+   - *Model A (exact/FP32 row sum rounded once to BF16 RNE → BF16 division):* every row sums to `0x408e = 71/16`,
+     normalized row sum is `1031 / 1024 > 1`, yielding `(1031/1024)^60 > 15049/10000` over 60 identical layers.
+   - *Model B1 (diagonal-first sequential BF16 accumulation → BF16 division):* sum rounds to `0x408f = 143/32`,
+     normalized row sum is `1023 / 1024 < 1`, yielding `(1023/1024)^60 < 9431/10000` (contraction).
+   - *Model B2 (fixed left-to-right column-order sequential BF16 accumulation on the circulant matrix):*
+     floating-point non-associativity produces `0x408f` (row sum `1023/1024`) on rows `0, 1, 2` but
+     `0x4013 -> 0x405c -> 0x408e` (row sum `1031/1024`) on row `3`, breaking circulant symmetry and
+     reversing contraction into net amplification on `matPow bf16SeqMat4 60`:
+     `‖M^60‖_∞ ∈ (1.066327, 1.066328)` and `‖M^60‖_1 ∈ (1.060314, 1.060315)`.
 3. **Exact Minimal Integer Underflow Thresholds (`FP8 E4M3FN`, `BF16 FTZ`, `BF16 IEEE Subnormals`):**
    Using the certified Taylor bracket `1359/500 < ∑_{k=0}^7 1/k! < e < ∑_{k=0}^7 1/k! + 1/(7·7!) < 2719/1000`:
    - `FP8 E4M3FN` (min positive `0x01 = 2^{-9}`, RNE zero-flush `< 2^{-10}`): exact minimal integer `Δ = 7`
@@ -268,6 +271,288 @@ theorem bf16_seq_60layer_contraction :
   rw [← ofNat_mul, ← ofNat_mul]
   have hnat : Nat.pow 1023 60 * 10000 < Nat.pow 1024 60 * 9431 := by decide
   exact ofNat_lt_of_lt hnat
+
+/-- **Model B2 — Row 2 Fixed Column-Order Sequential BF16 Accumulation (`[b, b, a, b]`):**
+    `0x3f93 + 0x3f93 -> 0x4013`, `+ 0x3f81 -> 0x4054`, `+ 0x3f93 -> 0x408f` (`143/32`). -/
+theorem bf16_seq_row2_sum_rne :
+    IsBF16PosRNE ((bf16PosValQ 0x3f93).toField K + (bf16PosValQ 0x3f93).toField K) 0x4013 ∧
+    IsBF16PosRNE ((bf16PosValQ 0x4013).toField K + (bf16PosValQ 0x3f81).toField K) 0x4054 ∧
+    IsBF16PosRNE ((bf16PosValQ 0x4054).toField K + (bf16PosValQ 0x3f93).toField K) 0x408f := by
+  let qTwo : QRat := QRat.mkNorm (2 : Nat) 1 (by omega)
+  have hq2 : qTwo.toField K = (1 + 1 : K) := by
+    dsimp only [qTwo]; rw [qmk_toField, ofNat_one, div_one]
+    change (0 : K) + 1 + 1 = 1 + 1; rw [OrderedField.zero_add]
+  refine ⟨?_, ?_, ?_⟩
+  · dsimp only [IsBF16PosRNE]
+    have hod : (0x4013 % 2 == 0) = false := by decide
+    simp only [hod, Bool.false_eq_true, ↓reduceIte]
+    have hlo : QRat.ltB (bf16PosValQ 0x4012 + bf16PosValQ 0x4013) (qTwo * (bf16PosValQ 0x3f93 + bf16PosValQ 0x3f93)) = true := by decide
+    have hhi : QRat.ltB (qTwo * (bf16PosValQ 0x3f93 + bf16PosValQ 0x3f93)) (bf16PosValQ 0x4013 + bf16PosValQ 0x4014) = true := by decide
+    have hloK := QRat.ltB_sound (K := K) hlo; have hhiK := QRat.ltB_sound (K := K) hhi
+    simp only [QRat.toField_add, QRat.toField_mul, hq2] at hloK hhiK; exact ⟨hloK, hhiK⟩
+  · dsimp only [IsBF16PosRNE]
+    have hev : (0x4054 % 2 == 0) = true := by decide
+    simp only [hev, ↓reduceIte]
+    have hlo : QRat.leB (bf16PosValQ 0x4053 + bf16PosValQ 0x4054) (qTwo * (bf16PosValQ 0x4013 + bf16PosValQ 0x3f81)) = true := by decide
+    have hhi : QRat.leB (qTwo * (bf16PosValQ 0x4013 + bf16PosValQ 0x3f81)) (bf16PosValQ 0x4054 + bf16PosValQ 0x4055) = true := by decide
+    have hloK := QRat.leB_sound (K := K) hlo; have hhiK := QRat.leB_sound (K := K) hhi
+    simp only [QRat.toField_add, QRat.toField_mul, hq2] at hloK hhiK; exact ⟨hloK, hhiK⟩
+  · dsimp only [IsBF16PosRNE]
+    have hod : (0x408f % 2 == 0) = false := by decide
+    simp only [hod, Bool.false_eq_true, ↓reduceIte]
+    have hlo : QRat.ltB (bf16PosValQ 0x408e + bf16PosValQ 0x408f) (qTwo * (bf16PosValQ 0x4054 + bf16PosValQ 0x3f93)) = true := by decide
+    have hhi : QRat.ltB (qTwo * (bf16PosValQ 0x4054 + bf16PosValQ 0x3f93)) (bf16PosValQ 0x408f + bf16PosValQ 0x4090) = true := by decide
+    have hloK := QRat.ltB_sound (K := K) hlo; have hhiK := QRat.ltB_sound (K := K) hhi
+    simp only [QRat.toField_add, QRat.toField_mul, hq2] at hloK hhiK; exact ⟨hloK, hhiK⟩
+
+/-- **Model B2 — Row 3 Fixed Column-Order Sequential BF16 Accumulation (`[b, b, b, a]`):**
+    Non-associativity rounds `b + b + b = 441/128` tie-to-even to `0x405c` (`55/16`),
+    then `+ a = 569/128` to `0x408e` (`71/16`), producing row sum `1031/1024` instead of `1023/1024`! -/
+theorem bf16_seq_row3_sum_rne :
+    IsBF16PosRNE ((bf16PosValQ 0x3f93).toField K + (bf16PosValQ 0x3f93).toField K) 0x4013 ∧
+    IsBF16PosRNE ((bf16PosValQ 0x4013).toField K + (bf16PosValQ 0x3f93).toField K) 0x405c ∧
+    IsBF16PosRNE ((bf16PosValQ 0x405c).toField K + (bf16PosValQ 0x3f81).toField K) 0x408e := by
+  let qTwo : QRat := QRat.mkNorm (2 : Nat) 1 (by omega)
+  have hq2 : qTwo.toField K = (1 + 1 : K) := by
+    dsimp only [qTwo]; rw [qmk_toField, ofNat_one, div_one]
+    change (0 : K) + 1 + 1 = 1 + 1; rw [OrderedField.zero_add]
+  refine ⟨?_, ?_, ?_⟩
+  · exact bf16_seq_row2_sum_rne.1
+  · dsimp only [IsBF16PosRNE]
+    have hev : (0x405c % 2 == 0) = true := by decide
+    simp only [hev, ↓reduceIte]
+    have hlo : QRat.leB (bf16PosValQ 0x405b + bf16PosValQ 0x405c) (qTwo * (bf16PosValQ 0x4013 + bf16PosValQ 0x3f93)) = true := by decide
+    have hhi : QRat.leB (qTwo * (bf16PosValQ 0x4013 + bf16PosValQ 0x3f93)) (bf16PosValQ 0x405c + bf16PosValQ 0x405d) = true := by decide
+    have hloK := QRat.leB_sound (K := K) hlo; have hhiK := QRat.leB_sound (K := K) hhi
+    simp only [QRat.toField_add, QRat.toField_mul, hq2] at hloK hhiK; exact ⟨hloK, hhiK⟩
+  · dsimp only [IsBF16PosRNE]
+    have hev : (0x408e % 2 == 0) = true := by decide
+    simp only [hev, ↓reduceIte]
+    have hlo : QRat.leB (bf16PosValQ 0x408d + bf16PosValQ 0x408e) (qTwo * (bf16PosValQ 0x405c + bf16PosValQ 0x3f81)) = true := by decide
+    have hhi : QRat.leB (qTwo * (bf16PosValQ 0x405c + bf16PosValQ 0x3f81)) (bf16PosValQ 0x408e + bf16PosValQ 0x408f) = true := by decide
+    have hloK := QRat.leB_sound (K := K) hlo; have hhiK := QRat.leB_sound (K := K) hhi
+    simp only [QRat.toField_add, QRat.toField_mul, hq2] at hloK hhiK; exact ⟨hloK, hhiK⟩
+
+/-- Exact `4 × 4` symmetry-broken normalized matrix produced by Model B2 (fixed column-order
+    left-to-right sequential BF16 RNE row normalization of the symmetric circulant matrix):
+    rows `0, 1, 2` have `[231, 264, 264, 264]/1024` (and permutations); row `3` has `[266, 266, 266, 233]/1024`. -/
+def bf16SeqMat4 : Mat K 4 :=
+  fun i j =>
+    if i.val < 3 then
+      (if i = j then ofNat K 231 else ofNat K 264) / ofNat K 1024
+    else
+      (if j.val < 3 then ofNat K 266 else ofNat K 233) / ofNat K 1024
+
+/-- Exact integer forward row-sum recurrence for `(bf16SeqMat4)^L` scaled by `1024^L`. -/
+def bf16SeqFwdRec : Nat → Nat × Nat
+  | 0 => (1, 1)
+  | n + 1 => let (a, b) := bf16SeqFwdRec n; (759 * a + 264 * b, 798 * a + 233 * b)
+
+/-- Exact integer backward column-sum recurrence for `(bf16SeqMat4)^L` scaled by `1024^L`. -/
+def bf16SeqBwdRec : Nat → Nat × Nat
+  | 0 => (1, 1)
+  | n + 1 => let (a, b) := bf16SeqBwdRec n; (759 * a + 266 * b, 792 * a + 233 * b)
+
+private theorem matPow_succ_left_hw {n : Nat} (M : Mat K n) (L : Nat) :
+    matPow M (L + 1) = matMul M (matPow M L) := by
+  have h := matPow_add M 1 L
+  have h1 : matPow M 1 = M := by
+    change matMul (matId n) M = M
+    funext i j; unfold matMul matId
+    have hc : sumN n (fun k => (if i = k then (1 : K) else 0) * M k j) =
+        sumN n (fun k => if k = i then M i j else 0) := by
+      apply sumN_congr; intro k
+      by_cases hk : k = i
+      · subst hk; simp [OrderedField.one_mul]
+      · have hk' : i ≠ k := fun he => hk he.symm
+        simp [hk, hk', zero_mul]
+    rw [hc, sumN_single]
+  rw [h1] at h
+  have hadd : 1 + L = L + 1 := Nat.add_comm 1 L
+  rw [hadd] at h
+  exact h
+
+/-- End-to-end exact closed form for all 4 row sums of `matPow bf16SeqMat4 L` over any `OrderedField K`. -/
+theorem bf16SeqMat4_pow_rowSum (L : Nat) :
+    (∀ i : Fin 4, i.val < 3 → rowSum (matPow (bf16SeqMat4 (K := K)) L) i =
+      ofNat K (bf16SeqFwdRec L).1 / ofNat K (Nat.pow 1024 L)) ∧
+    rowSum (matPow (bf16SeqMat4 (K := K)) L) ⟨3, by omega⟩ =
+      ofNat K (bf16SeqFwdRec L).2 / ofNat K (Nat.pow 1024 L) := by
+  induction L with
+  | zero =>
+    constructor
+    · intro i _; change rowSum (matId (K := K) 4) i = ofNat K 1 / ofNat K 1
+      rw [(matId_doubly_stochastic 4).1.2 i, ofNat_one, div_one]
+    · change rowSum (matId (K := K) 4) ⟨3, by omega⟩ = ofNat K 1 / ofNat K 1
+      rw [(matId_doubly_stochastic 4).1.2 ⟨3, by omega⟩, ofNat_one, div_one]
+  | succ k ih =>
+    have h1024_ne : ofNat K 1024 ≠ (0 : K) := ofNat_ne_zero (by omega)
+    have hpow_ne : ofNat K (Nat.pow 1024 k) ≠ (0 : K) := ofNat_ne_zero (Nat.pow_pos (by omega))
+    have hpow1_ne : ofNat K (Nat.pow 1024 (k + 1)) ≠ (0 : K) := ofNat_ne_zero (Nat.pow_pos (by omega))
+    have hpow_succ : ofNat K (Nat.pow 1024 (k + 1)) = ofNat K 1024 * ofNat K (Nat.pow 1024 k) := by
+      have hnp : Nat.pow 1024 (k + 1) = 1024 * Nat.pow 1024 k := by
+        change Nat.pow 1024 k * 1024 = 1024 * Nat.pow 1024 k; exact Nat.mul_comm _ _
+      rw [hnp, ofNat_mul]
+    have hrow0 := ih.1 ⟨0, by omega⟩ (by decide)
+    have hrow1 := ih.1 ⟨1, by omega⟩ (by decide)
+    have hrow2 := ih.1 ⟨2, by omega⟩ (by decide)
+    have hrow3 := ih.2
+    have hstep_comb : ∀ c0 c1 c2 c3 : Nat,
+        (ofNat K c0 / ofNat K 1024) * (ofNat K (bf16SeqFwdRec k).1 / ofNat K (Nat.pow 1024 k)) +
+        (ofNat K c1 / ofNat K 1024) * (ofNat K (bf16SeqFwdRec k).1 / ofNat K (Nat.pow 1024 k)) +
+        (ofNat K c2 / ofNat K 1024) * (ofNat K (bf16SeqFwdRec k).1 / ofNat K (Nat.pow 1024 k)) +
+        (ofNat K c3 / ofNat K 1024) * (ofNat K (bf16SeqFwdRec k).2 / ofNat K (Nat.pow 1024 k)) =
+        ofNat K ((c0 + c1 + c2) * (bf16SeqFwdRec k).1 + c3 * (bf16SeqFwdRec k).2) /
+          ofNat K (Nat.pow 1024 (k + 1)) := fun c0 c1 c2 c3 => by
+      rw [div_mul_div h1024_ne hpow_ne, div_mul_div h1024_ne hpow_ne,
+          div_mul_div h1024_ne hpow_ne, div_mul_div h1024_ne hpow_ne, ← hpow_succ,
+          div_add_div_same _ _ hpow1_ne, div_add_div_same _ _ hpow1_ne, div_add_div_same _ _ hpow1_ne]
+      congr 1
+      rw [ofNat_add, ofNat_mul, ofNat_mul, ofNat_add, ofNat_add, right_distrib, right_distrib]
+    constructor
+    · intro i hi
+      rw [matPow_succ_left_hw, rowSum_matMul, sumN_eq_sum4, hrow0, hrow1, hrow2, hrow3]
+      match i with
+      | ⟨0, _⟩ =>
+        dsimp only [bf16SeqMat4, bf16SeqFwdRec]
+        simp only [show (0 : Nat) < 3 by omega, ↓reduceIte, Fin.mk.injEq,
+          show ¬ ((0 : Nat) = 1) by omega,
+          show ¬ ((0 : Nat) = 2) by omega, show ¬ ((0 : Nat) = 3) by omega]
+        exact hstep_comb 231 264 264 264
+      | ⟨1, _⟩ =>
+        dsimp only [bf16SeqMat4, bf16SeqFwdRec]
+        simp only [show (1 : Nat) < 3 by omega, ↓reduceIte, Fin.mk.injEq,
+          show ¬ ((1 : Nat) = 0) by omega,
+          show ¬ ((1 : Nat) = 2) by omega, show ¬ ((1 : Nat) = 3) by omega]
+        exact hstep_comb 264 231 264 264
+      | ⟨2, _⟩ =>
+        dsimp only [bf16SeqMat4, bf16SeqFwdRec]
+        simp only [show (2 : Nat) < 3 by omega, ↓reduceIte, Fin.mk.injEq,
+          show ¬ ((2 : Nat) = 0) by omega, show ¬ ((2 : Nat) = 1) by omega,
+          show ¬ ((2 : Nat) = 3) by omega]
+        exact hstep_comb 264 264 231 264
+      | ⟨3, _⟩ => exact False.elim (by exact (show ¬ (3 < 3) by decide) hi)
+    · rw [matPow_succ_left_hw, rowSum_matMul, sumN_eq_sum4, hrow0, hrow1, hrow2, hrow3]
+      dsimp only [bf16SeqMat4, bf16SeqFwdRec]
+      simp only [show ¬ ((3 : Nat) < 3) by omega, show (0 : Nat) < 3 by omega,
+        show (1 : Nat) < 3 by omega, show (2 : Nat) < 3 by omega, ↓reduceIte]
+      exact hstep_comb 266 266 266 233
+
+/-- End-to-end exact closed form for all 4 column sums of `matPow bf16SeqMat4 L` over any `OrderedField K`. -/
+theorem bf16SeqMat4_pow_colSum (L : Nat) :
+    (∀ j : Fin 4, j.val < 3 → colSum (matPow (bf16SeqMat4 (K := K)) L) j =
+      ofNat K (bf16SeqBwdRec L).1 / ofNat K (Nat.pow 1024 L)) ∧
+    colSum (matPow (bf16SeqMat4 (K := K)) L) ⟨3, by omega⟩ =
+      ofNat K (bf16SeqBwdRec L).2 / ofNat K (Nat.pow 1024 L) := by
+  induction L with
+  | zero =>
+    constructor
+    · intro j _; change colSum (matId (K := K) 4) j = ofNat K 1 / ofNat K 1
+      rw [(matId_doubly_stochastic 4).2.2 j, ofNat_one, div_one]
+    · change colSum (matId (K := K) 4) ⟨3, by omega⟩ = ofNat K 1 / ofNat K 1
+      rw [(matId_doubly_stochastic 4).2.2 ⟨3, by omega⟩, ofNat_one, div_one]
+  | succ k ih =>
+    have h1024_ne : ofNat K 1024 ≠ (0 : K) := ofNat_ne_zero (by omega)
+    have hpow_ne : ofNat K (Nat.pow 1024 k) ≠ (0 : K) := ofNat_ne_zero (Nat.pow_pos (by omega))
+    have hpow1_ne : ofNat K (Nat.pow 1024 (k + 1)) ≠ (0 : K) := ofNat_ne_zero (Nat.pow_pos (by omega))
+    have hpow_succ : ofNat K (Nat.pow 1024 (k + 1)) = ofNat K (Nat.pow 1024 k) * ofNat K 1024 := by
+      have hnp : Nat.pow 1024 (k + 1) = Nat.pow 1024 k * 1024 := rfl
+      rw [hnp, ofNat_mul]
+    have hcol0 := ih.1 ⟨0, by omega⟩ (by decide)
+    have hcol1 := ih.1 ⟨1, by omega⟩ (by decide)
+    have hcol2 := ih.1 ⟨2, by omega⟩ (by decide)
+    have hcol3 := ih.2
+    have hstep_comb : ∀ c0 c1 c2 c3 : Nat,
+        (ofNat K (bf16SeqBwdRec k).1 / ofNat K (Nat.pow 1024 k)) * (ofNat K c0 / ofNat K 1024) +
+        (ofNat K (bf16SeqBwdRec k).1 / ofNat K (Nat.pow 1024 k)) * (ofNat K c1 / ofNat K 1024) +
+        (ofNat K (bf16SeqBwdRec k).1 / ofNat K (Nat.pow 1024 k)) * (ofNat K c2 / ofNat K 1024) +
+        (ofNat K (bf16SeqBwdRec k).2 / ofNat K (Nat.pow 1024 k)) * (ofNat K c3 / ofNat K 1024) =
+        ofNat K ((c0 + c1 + c2) * (bf16SeqBwdRec k).1 + c3 * (bf16SeqBwdRec k).2) /
+          ofNat K (Nat.pow 1024 (k + 1)) := fun c0 c1 c2 c3 => by
+      rw [div_mul_div hpow_ne h1024_ne, div_mul_div hpow_ne h1024_ne,
+          div_mul_div hpow_ne h1024_ne, div_mul_div hpow_ne h1024_ne, ← hpow_succ,
+          div_add_div_same _ _ hpow1_ne, div_add_div_same _ _ hpow1_ne, div_add_div_same _ _ hpow1_ne]
+      congr 1
+      rw [ofNat_add, ofNat_mul, ofNat_mul, ofNat_add, ofNat_add, right_distrib, right_distrib,
+          OrderedField.mul_comm (ofNat K c0), OrderedField.mul_comm (ofNat K c1),
+          OrderedField.mul_comm (ofNat K c2), OrderedField.mul_comm (ofNat K c3)]
+    constructor
+    · intro j hj
+      change colSum (matMul (matPow (bf16SeqMat4 (K := K)) k) bf16SeqMat4) j = _
+      rw [colSum_matMul, sumN_eq_sum4, hcol0, hcol1, hcol2, hcol3]
+      match j with
+      | ⟨0, _⟩ =>
+        dsimp only [bf16SeqMat4, bf16SeqBwdRec]
+        simp only [show (0 : Nat) < 3 by omega, show (1 : Nat) < 3 by omega,
+          show (2 : Nat) < 3 by omega, show ¬ ((3 : Nat) < 3) by omega, ↓reduceIte, Fin.mk.injEq,
+          show ¬ ((1 : Nat) = 0) by omega, show ¬ ((2 : Nat) = 0) by omega]
+        exact hstep_comb 231 264 264 266
+      | ⟨1, _⟩ =>
+        dsimp only [bf16SeqMat4, bf16SeqBwdRec]
+        simp only [show (0 : Nat) < 3 by omega, show (1 : Nat) < 3 by omega,
+          show (2 : Nat) < 3 by omega, show ¬ ((3 : Nat) < 3) by omega, ↓reduceIte, Fin.mk.injEq,
+          show ¬ ((0 : Nat) = 1) by omega, show ¬ ((2 : Nat) = 1) by omega]
+        exact hstep_comb 264 231 264 266
+      | ⟨2, _⟩ =>
+        dsimp only [bf16SeqMat4, bf16SeqBwdRec]
+        simp only [show (0 : Nat) < 3 by omega, show (1 : Nat) < 3 by omega,
+          show (2 : Nat) < 3 by omega, show ¬ ((3 : Nat) < 3) by omega, ↓reduceIte, Fin.mk.injEq,
+          show ¬ ((0 : Nat) = 2) by omega, show ¬ ((1 : Nat) = 2) by omega]
+        exact hstep_comb 264 264 231 266
+      | ⟨3, _⟩ => exact False.elim (by exact (show ¬ (3 < 3) by decide) hj)
+    · change colSum (matMul (matPow (bf16SeqMat4 (K := K)) k) bf16SeqMat4) ⟨3, by omega⟩ = _
+      rw [colSum_matMul, sumN_eq_sum4, hcol0, hcol1, hcol2, hcol3]
+      dsimp only [bf16SeqMat4, bf16SeqBwdRec]
+      simp only [show (0 : Nat) < 3 by omega, show (1 : Nat) < 3 by omega,
+        show (2 : Nat) < 3 by omega, show ¬ ((3 : Nat) < 3) by omega, ↓reduceIte, Fin.mk.injEq,
+        show ¬ ((0 : Nat) = 3) by omega, show ¬ ((1 : Nat) = 3) by omega, show ¬ ((2 : Nat) = 3) by omega]
+      exact hstep_comb 264 264 264 233
+
+/-- **Model B2 Full-Matrix 60-Layer Forward Amplification Theorem:**
+    Fixed column-order sequential BF16 normalization breaks circulant symmetry and reverses
+    row-0 contraction (`0.9431×`) into net 60-layer forward amplification in `(1.066327, 1.066328)`. -/
+theorem bf16SeqMat4_60layer_fwd_amplification :
+    ofNat K 1066327 / ofNat K 1000000 < rowSum (matPow (bf16SeqMat4 (K := K)) 60) ⟨3, by omega⟩ ∧
+    rowSum (matPow (bf16SeqMat4 (K := K)) 60) ⟨3, by omega⟩ < ofNat K 1066328 / ofNat K 1000000 := by
+  rw [(bf16SeqMat4_pow_rowSum (K := K) 60).2]
+  have h1e6 : (0 : K) < ofNat K 1000000 := ofNat_pos (by omega)
+  have hden : (0 : K) < ofNat K (Nat.pow 1024 60) := ofNat_pos (Nat.pow_pos (by omega))
+  constructor
+  · apply (div_lt_iff_pos h1e6).mpr
+    rw [OrderedField.mul_comm, mul_div_assoc _ _ (ne_of_gt hden)]
+    apply (lt_div_iff_pos hden).mpr
+    rw [← ofNat_mul, ← ofNat_mul]
+    have hnat : 1066327 * Nat.pow 1024 60 < 1000000 * (bf16SeqFwdRec 60).2 := by decide
+    exact ofNat_lt_of_lt hnat
+  · apply (div_lt_iff_pos hden).mpr
+    rw [OrderedField.mul_comm, mul_div_assoc _ _ (ne_of_gt h1e6)]
+    apply (lt_div_iff_pos h1e6).mpr
+    rw [← ofNat_mul, ← ofNat_mul]
+    have hnat : (bf16SeqFwdRec 60).2 * 1000000 < Nat.pow 1024 60 * 1066328 := by decide
+    exact ofNat_lt_of_lt hnat
+
+/-- **Model B2 Full-Matrix 60-Layer Backward Amplification Theorem:**
+    Fixed column-order sequential BF16 normalization yields 60-layer backward amplification
+    in `(1.060314, 1.060315)`. -/
+theorem bf16SeqMat4_60layer_bwd_amplification :
+    ofNat K 1060314 / ofNat K 1000000 < colSum (matPow (bf16SeqMat4 (K := K)) 60) ⟨0, by omega⟩ ∧
+    colSum (matPow (bf16SeqMat4 (K := K)) 60) ⟨0, by omega⟩ < ofNat K 1060315 / ofNat K 1000000 := by
+  rw [(bf16SeqMat4_pow_colSum (K := K) 60).1 ⟨0, by omega⟩ (by decide)]
+  have h1e6 : (0 : K) < ofNat K 1000000 := ofNat_pos (by omega)
+  have hden : (0 : K) < ofNat K (Nat.pow 1024 60) := ofNat_pos (Nat.pow_pos (by omega))
+  constructor
+  · apply (div_lt_iff_pos h1e6).mpr
+    rw [OrderedField.mul_comm, mul_div_assoc _ _ (ne_of_gt hden)]
+    apply (lt_div_iff_pos hden).mpr
+    rw [← ofNat_mul, ← ofNat_mul]
+    have hnat : 1060314 * Nat.pow 1024 60 < 1000000 * (bf16SeqBwdRec 60).1 := by decide
+    exact ofNat_lt_of_lt hnat
+  · apply (div_lt_iff_pos hden).mpr
+    rw [OrderedField.mul_comm, mul_div_assoc _ _ (ne_of_gt h1e6)]
+    apply (lt_div_iff_pos h1e6).mpr
+    rw [← ofNat_mul, ← ofNat_mul]
+    have hnat : (bf16SeqBwdRec 60).1 * 1000000 < Nat.pow 1024 60 * 1060315 := by decide
+    exact ofNat_lt_of_lt hnat
 
 /-! ## Section 3: Exact Minimal Underflow Thresholds (`FP8 E4M3FN` `Δ=7`, `BF16 FTZ` `Δ=88`, `BF16 IEEE` `Δ=93`) -/
 
